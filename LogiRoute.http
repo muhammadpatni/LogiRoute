@@ -6,10 +6,118 @@ Content-Type: application/json
 Accept: application/json
 
 {
-    "tablename": "Products",
+    "tablename": "Warehouses",
     "Whereclause": ""
 }
 
 ###
 
 
+
+POST {{LogiRoute_HostAddress}}/Datasouce/optimize
+Content-Type: application/json
+Accept: application/json
+
+
+{
+  "products": [
+    {
+      "productID": 1,
+      "productName": "Laptop",
+      "value": 120,
+      "weight": 5,
+      "volume": 4,
+      "isMandatory": true
+    },
+    {
+      "productID": 2,
+      "productName": "Mobile",
+      "value": 80,
+      "weight": 2,
+      "volume": 2,
+      "isMandatory": false
+    },
+    {
+      "productID": 3,
+      "productName": "Monitor",
+      "value": 100,
+      "weight": 6,
+      "volume": 5,
+      "isMandatory": false
+    },
+    {
+      "productID": 4,
+      "productName": "Keyboard",
+      "value": 30,
+      "weight": 1,
+      "volume": 1,
+      "isMandatory": false
+    },
+    {
+      "productID": 5,
+      "productName": "Printer",
+      "value": 90,
+      "weight": 7,
+      "volume": 6,
+      "isMandatory": true
+    },
+    {
+      "productID": 6,
+      "productName": "Mouse",
+      "value": 20,
+      "weight": 1,
+      "volume": 1,
+      "isMandatory": false
+    },
+    {
+      "productID": 7,
+      "productName": "Tablet",
+      "value": 70,
+      "weight": 3,
+      "volume": 2,
+      "isMandatory": false
+    },
+    {
+      "productID": 8,
+      "productName": "Speaker",
+      "value": 50,
+      "weight": 4,
+      "volume": 3,
+      "isMandatory": false
+    },
+    {
+      "productID": 9,
+      "productName": "Scanner",
+      "value": 60,
+      "weight": 5,
+      "volume": 4,
+      "isMandatory": false
+    },
+    {
+      "productID": 10,
+      "productName": "Camera",
+      "value": 110,
+      "weight": 3,
+      "volume": 3,
+      "isMandatory": false
+    }
+  ],
+  "trucks": [
+    {
+      "truckID": 1,
+      "truckName": "Truck 1",
+      "maxWeight": 15,
+      "maxVolume": 12
+    },
+    {
+      "truckID": 2,
+      "truckName": "Truck 2",
+      "maxWeight": 15,
+      "maxVolume": 12
+    }
+  ],
+  "options": {
+    "maxStatesPerLayer": 250000,
+    "maxExecutionMilliseconds": 30000
+  }
+}

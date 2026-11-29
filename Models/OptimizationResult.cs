@@ -1,0 +1,44 @@
+﻿namespace LogiRoute.Models
+{
+    public class OptimizationResult
+    {
+
+        public bool Success { get; set; }
+        public bool IsOptimal { get; set; }
+
+        public string Status { get; set; }
+        public string Message { get; set; }
+
+        public decimal TotalValue { get; set; }
+
+        public decimal WeightUtilizationPercent { get; set; }
+        public decimal VolumeUtilizationPercent { get; set; }
+        public decimal BalancedUtilizationPercent { get; set; }
+
+        public long ExecutionMilliseconds { get; set; }
+
+        public int ProcessedProducts { get; set; }
+        public int TotalProducts { get; set; }
+
+        public int TotalTrucks { get; set; }
+        public long GeneratedTransitions { get; set; }
+        public int MaxStatesInLayer { get; set; }
+        public int FinalStateCount { get; set; }
+
+        public List<TruckResult> Trucks { get; set; } = new();
+
+        public List<int> UnassignedOptionalProductIds { get; set; } = new();
+
+        public string GrowthFormula { get; set; } = "";
+
+        public string GrowthRate { get; set; } = "";
+
+        public string ProblemClassification { get; set; } = "NP-Hard";
+
+        public string GrowthCategory { get; set; } = "";
+
+        public double Log10PossibleAssignments { get; set; }
+
+        public string ApproximatePossibleAssignments { get; set; } = "";
+    }
+}

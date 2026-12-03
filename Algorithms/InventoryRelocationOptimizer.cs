@@ -5,19 +5,7 @@ namespace LogiRoute.Algorithms.Warehouse
 {
     public class InventoryRelocationOptimizer
     {
-        public static (
-            bool Success,
-            string Message,
-            List<WarehouseInventory> UpdatedInventory,
-            List<(int ProductID, int SourceWarehouseID, int DestinationWarehouseID,
-                  int CompanyID, int Quantity, int TruckID)> Relocations,
-            List<TruckResult> UpdatedTrucks
-        ) Optimize(
-            List<WarehouseInventory> inventory,
-            List<Product> products,
-            List<LogiRoute.Models.Warehouse> warehouses,
-            List<WarehouseCompanyAllocation> companyAllocations,
-            List<TruckResult> trucks)
+        public static (bool Success, string Message, List<WarehouseInventory> UpdatedInventory, List<(int ProductID, int SourceWarehouseID, int DestinationWarehouseID, int CompanyID, int Quantity, int TruckID)> Relocations, List<TruckResult> UpdatedTrucks) Optimize(List<WarehouseInventory> inventory, List<Product> products, List<LogiRoute.Models.Warehouse> warehouses, List<WarehouseCompanyAllocation> companyAllocations, List<TruckResult> trucks)
         {
             var updatedInventory = inventory?
                 .Select(x => new WarehouseInventory
@@ -28,21 +16,28 @@ namespace LogiRoute.Algorithms.Warehouse
                     Quantity = x.Quantity
                 }).ToList() ?? new();
 
+            // Incoming products unload hone ke baad trucks ki
+            // full capacity relocation ke liye available hogi.
             var updatedTrucks = trucks?
                 .Select(x => new TruckResult
                 {
                     TruckID = x.TruckID,
                     TruckName = x.TruckName,
+
                     MaxWeight = x.MaxWeight,
                     MaxVolume = x.MaxVolume,
-                    UsedWeight = x.UsedWeight,
-                    UsedVolume = x.UsedVolume,
-                    RemainingWeight = x.RemainingWeight,
-                    RemainingVolume = x.RemainingVolume,
+
+                    UsedWeight = 0,
+                    UsedVolume = 0,
+
+                    RemainingWeight = x.MaxWeight,
+                    RemainingVolume = x.MaxVolume,
+
                     TotalValue = x.TotalValue,
-                    WeightUtilizationPercent = x.WeightUtilizationPercent,
-                    VolumeUtilizationPercent = x.VolumeUtilizationPercent,
-                    Products = x.Products?.ToList() ?? new()
+                    WeightUtilizationPercent = 0,
+                    VolumeUtilizationPercent = 0,
+
+                    Products = new()
                 }).ToList() ?? new();
 
             var relocations = new List<(
@@ -90,15 +85,15 @@ namespace LogiRoute.Algorithms.Warehouse
             var allocationMap = companyAllocations.ToDictionary(
                 x => (x.WarehouseID, x.CompanyID));
 
-            // Validate warehouse allocation totals.
+            // Validate total company allocations against warehouse capacity.
             foreach (var warehouse in warehouses)
             {
                 var allocations = companyAllocations
                     .Where(x => x.WarehouseID == warehouse.WarehouseID)
                     .ToList();
 
-                if (allocations.Sum(x => x.WeightAllocation) > warehouse.MaxWeight ||
-                    allocations.Sum(x => x.VolumeAllocation) > warehouse.MaxVolume)
+                if (allocations.Sum(x => (long)x.WeightAllocation) > warehouse.MaxWeight ||
+                    allocations.Sum(x => (long)x.VolumeAllocation) > warehouse.MaxVolume)
                 {
                     return (false,
                         $"Company allocations exceed total capacity of warehouse {warehouse.WarehouseID}.",
@@ -136,8 +131,11 @@ namespace LogiRoute.Algorithms.Warehouse
             }
 
             // Calculate current warehouse and company usage.
-            var warehouseWeight = warehouses.ToDictionary(x => x.WarehouseID, x => 0L);
-            var warehouseVolume = warehouses.ToDictionary(x => x.WarehouseID, x => 0L);
+            var warehouseWeight = warehouses.ToDictionary(
+                x => x.WarehouseID, x => 0L);
+
+            var warehouseVolume = warehouses.ToDictionary(
+                x => x.WarehouseID, x => 0L);
 
             var companyWeight = new Dictionary<(int WarehouseID, int CompanyID), long>();
             var companyVolume = new Dictionary<(int WarehouseID, int CompanyID), long>();
@@ -160,11 +158,12 @@ namespace LogiRoute.Algorithms.Warehouse
                 warehouseVolume[item.WarehouseID] += volume;
 
                 var key = (item.WarehouseID, item.CompanyID);
+
                 companyWeight[key] += weight;
                 companyVolume[key] += volume;
             }
 
-            // Move inventory only where a capacity violation exists.
+            // Relocate inventory where an existing capacity violation exists.
             foreach (var sourceWarehouse in warehouses)
             {
                 var sourceID = sourceWarehouse.WarehouseID;
@@ -239,17 +238,21 @@ namespace LogiRoute.Algorithms.Warehouse
                             long availableWarehouseVolume =
                                 destination.MaxVolume - warehouseVolume[destinationID];
 
+                            if (availableCompanyWeight < 0 ||
+                                availableCompanyVolume < 0 ||
+                                availableWarehouseWeight < 0 ||
+                                availableWarehouseVolume < 0)
+                            {
+                                continue;
+                            }
+
                             long availableWeight = Math.Min(
                                 availableCompanyWeight, availableWarehouseWeight);
 
                             long availableVolume = Math.Min(
                                 availableCompanyVolume, availableWarehouseVolume);
 
-                            if (availableWeight < 0 || availableVolume < 0)
-                                continue;
-
-                            // Calculate how many units must be moved
-                            // to fix the source capacity violation.
+                            // Calculate required quantity to remove source overcapacity.
                             long requiredQuantity = 0;
 
                             if (companyWeightOver > 0 && product.Weight > 0)
@@ -268,26 +271,25 @@ namespace LogiRoute.Algorithms.Warehouse
                                 requiredQuantity = Math.Max(requiredQuantity,
                                     (warehouseVolumeOver + product.Volume - 1) / product.Volume);
 
-                            // If an overage exists only in a zero-dimension
-                            // product's other dimension, skip impossible moves.
                             if (requiredQuantity <= 0)
                                 continue;
 
-                            requiredQuantity = Math.Min(requiredQuantity, sourceItem.Quantity);
+                            requiredQuantity = Math.Min(
+                                requiredQuantity, sourceItem.Quantity);
 
-                            // Destination capacity limits quantity.
+                            // Destination capacity limits the movable quantity.
                             long destinationQuantity = long.MaxValue;
 
                             if (product.Weight > 0)
-                                destinationQuantity = Math.Min(destinationQuantity,
+                                destinationQuantity = Math.Min(
+                                    destinationQuantity,
                                     availableWeight / product.Weight);
 
                             if (product.Volume > 0)
-                                destinationQuantity = Math.Min(destinationQuantity,
+                                destinationQuantity = Math.Min(
+                                    destinationQuantity,
                                     availableVolume / product.Volume);
 
-                            // A zero-weight and zero-volume product has no
-                            // capacity restriction at the destination.
                             if (product.Weight == 0 && product.Volume == 0)
                                 destinationQuantity = sourceItem.Quantity;
 
@@ -297,10 +299,10 @@ namespace LogiRoute.Algorithms.Warehouse
                             if (quantityToMove <= 0)
                                 continue;
 
-                            // Find an existing truck with sufficient capacity.
                             long moveWeight = (long)product.Weight * quantityToMove;
                             long moveVolume = (long)product.Volume * quantityToMove;
 
+                            // Find an available truck after unloading.
                             var truck = updatedTrucks.FirstOrDefault(t =>
                                 t.RemainingWeight >= moveWeight &&
                                 t.RemainingVolume >= moveVolume);
@@ -308,10 +310,10 @@ namespace LogiRoute.Algorithms.Warehouse
                             if (truck == null)
                                 continue;
 
-                            // Update source inventory.
+                            // Decrease source inventory.
                             sourceItem.Quantity -= quantityToMove;
 
-                            // Add to destination inventory.
+                            // Increase or create destination inventory.
                             var destinationItem = updatedInventory.FirstOrDefault(x =>
                                 x.WarehouseID == destinationID &&
                                 x.ProductID == sourceItem.ProductID &&
@@ -361,7 +363,7 @@ namespace LogiRoute.Algorithms.Warehouse
                                 quantityToMove,
                                 truck.TruckID));
 
-                            // Recalculate remaining source overcapacity.
+                            // Recalculate source overcapacity.
                             companyWeightOver = Math.Max(
                                 0, companyWeight[companyKey] -
                                 sourceAllocation.WeightAllocation);
@@ -391,7 +393,7 @@ namespace LogiRoute.Algorithms.Warehouse
             // Remove inventory records whose quantity became zero.
             updatedInventory.RemoveAll(x => x.Quantity <= 0);
 
-            // Final capacity validation.
+            // Final warehouse capacity validation.
             foreach (var warehouse in warehouses)
             {
                 if (warehouseWeight[warehouse.WarehouseID] > warehouse.MaxWeight ||
@@ -403,6 +405,7 @@ namespace LogiRoute.Algorithms.Warehouse
                 }
             }
 
+            // Final company allocation validation.
             foreach (var allocation in companyAllocations)
             {
                 var key = (allocation.WarehouseID, allocation.CompanyID);

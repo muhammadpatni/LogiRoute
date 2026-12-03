@@ -1,5 +1,28 @@
 @LogiRoute_HostAddress = http://localhost:5227
 
+###############################################################################
+# LogiRoute - API TEST FILE
+#
+# Is file ko Visual Studio 2022 ke .http file editor mein open karein.
+# Har request ke upar "Send Request" par click karke alag alag test karein.
+#
+# IMPORTANT:
+# 1) Pehle request se database ke actual warehouses dekhein.
+# 2) API 1 mein "warehouses" array mein sirf selected warehouses bhejein.
+#    Neeche diye gaye warehouse sample values ko apne database ke actual
+#    WarehouseID, WarehouseName, MaxWeight aur MaxVolume se replace karein.
+# 3) API 1 successful hone ke baad uska COMPLETE response copy karein.
+# 4) API 2 ke request body mein API 1 ka COMPLETE response paste karein.
+# ###########################################################################
+
+
+# ##############################################################################
+# REQUEST 1: DATABASE SE WAREHOUSES DEKHNA
+#
+# Method: POST
+# URL: /Datasouce
+# Kaam: Warehouses table ke records return karega.
+# ###########################################################################
 
 POST {{LogiRoute_HostAddress}}/Datasouce
 Content-Type: application/json
@@ -10,14 +33,26 @@ Accept: application/json
     "Whereclause": ""
 }
 
-###
 
+###############################################################################
+# REQUEST 2: API 1 - CONTAINER OPTIMIZATION
+#
+# Method: POST
+# URL: /Datasouce/Optimize
+# Kaam:
+# - Products ko trucks mein allocate karta hai.
+# - Truck ki weight aur volume capacity check karta hai.
+# - Selected warehouses ko result mein preserve karta hai taake API 2 use kar sake.
+#
+# NOTE:
+# "warehouses" array zaroor bhejna hai.
+# Neeche warehouse objects sirf EXAMPLE STRUCTURE hain.
+# In values ko REQUEST 1 ke actual database results se replace karein.
+# ##############################################################################
 
-
-POST {{LogiRoute_HostAddress}}/Datasouce/optimize
+POST {{LogiRoute_HostAddress}}/Datasouce/Optimize
 Content-Type: application/json
 Accept: application/json
-
 
 {
   "products": [
@@ -116,8 +151,87 @@ Accept: application/json
       "maxVolume": 12
     }
   ],
+  "warehouses": [
+    {
+      "warehouseID": 1,
+      "warehouseName": "REPLACE WITH ACTUAL WAREHOUSE NAME",
+      "maxWeight": 1000,
+      "maxVolume": 1000
+    },
+    {
+      "warehouseID": 2,
+      "warehouseName": "REPLACE WITH ACTUAL WAREHOUSE NAME",
+      "maxWeight": 1000,
+      "maxVolume": 1000
+    }
+  ],
   "options": {
     "maxStatesPerLayer": 250000,
     "maxExecutionMilliseconds": 30000
   }
 }
+
+
+###############################################################################
+# REQUEST 3: API 2 - WAREHOUSE OPTIMIZATION
+#
+# Method: POST
+# URL: /Datasouce/Optimize/Warehouse
+# Kaam:
+# - API 1 ke truck-assigned products receive karta hai.
+# - API 1 result mein selected warehouses use karta hai.
+# - Database se current products, warehouse inventory aur company allocations
+#   read karta hai.
+# - GlobalWarehouseAllocator ke DP se incoming products ko warehouses mein
+#   allocate karta hai.
+#
+# IMPORTANT:
+# Is request ko tab run karein jab REQUEST 2 successful ho.
+# REQUEST 2 ka COMPLETE JSON response copy karke neeche body mein paste karein.
+# Neeche ka object sirf placeholder/example hai; isay as-is run na karein.
+## #############################################################################
+
+POST {{LogiRoute_HostAddress}}/Datasouce/Warehouse
+Content-Type: application/json
+Accept: application/json
+
+{
+  "success": true,
+  "isOptimal": true,
+  "status": "Completed",
+  "message": "PASTE THE COMPLETE API 1 RESPONSE HERE",
+  "totalValue": 0,
+  "weightUtilizationPercent": 0,
+  "volumeUtilizationPercent": 0,
+  "balancedUtilizationPercent": 0,
+  "executionMilliseconds": 0,
+  "processedProducts": 0,
+  "totalProducts": 0,
+  "totalTrucks": 0,
+  "generatedTransitions": 0,
+  "maxStatesInLayer": 0,
+  "finalStateCount": 0,
+  "trucks": [],
+  "unassignedOptionalProductIds": [],
+  "growthFormula": "",
+  "growthRate": "",
+  "problemClassification": "NP-Hard",
+  "growthCategory": "",
+  "log10PossibleAssignments": 0,
+  "approximatePossibleAssignments": "",
+  "warehouses": []
+}
+
+
+#############################################################################
+# REQUEST FLOW SUMMARY
+#
+# 1. REQUEST 1 -> Warehouses ke actual records dekhein.
+# 2. REQUEST 2 -> Products + Trucks + selected Warehouses bhejein.
+# 3. REQUEST 2 response -> Complete JSON copy karein.
+# 4. REQUEST 3 -> API 1 response paste karke Warehouse DP test karein.
+#
+# API 2 ke current implementation mein DP allocation response generate hota hai.
+# Database mein inventory save aur incoming-capacity-shortage relocation abhi
+# integrate nahi hui hai.
+# ##############################################################################

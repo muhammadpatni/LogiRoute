@@ -15,7 +15,7 @@ namespace LogiRoute
 
                 if (!string.IsNullOrWhiteSpace(whereClause))
                 {
-                    query += whereClause;
+                    query += " " + whereClause.Trim();
                 }
 
                 using (SqlCommand cmd = new SqlCommand(query, con))
@@ -28,6 +28,23 @@ namespace LogiRoute
             }
 
             return dt;
+        }
+
+        public static int ExecuteNonQuery(string query, params SqlParameter[] parameters)
+        {
+            using (SqlConnection con = new SqlConnection(sqlServer.getConnectionString()))
+            {
+                con.Open();
+                using (SqlCommand cmd = new SqlCommand(query, con))
+                {
+                    if (parameters != null && parameters.Length > 0)
+                    {
+                        cmd.Parameters.AddRange(parameters);
+                    }
+
+                    return cmd.ExecuteNonQuery();
+                }
+            }
         }
     }
 }

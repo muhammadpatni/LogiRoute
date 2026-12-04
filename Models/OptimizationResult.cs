@@ -2,12 +2,11 @@
 {
     public class OptimizationResult
     {
-
         public bool Success { get; set; }
         public bool IsOptimal { get; set; }
 
-        public string Status { get; set; }
-        public string Message { get; set; }
+        public string Status { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
 
         public decimal TotalValue { get; set; }
 
@@ -30,17 +29,20 @@
         public List<int> UnassignedOptionalProductIds { get; set; } = new();
 
         public string GrowthFormula { get; set; } = "";
-
         public string GrowthRate { get; set; } = "";
-
         public string ProblemClassification { get; set; } = "NP-Hard";
-
         public string GrowthCategory { get; set; } = "";
-
         public double Log10PossibleAssignments { get; set; }
-
         public string ApproximatePossibleAssignments { get; set; } = "";
 
         public List<Warehouse> Warehouses { get; set; } = new();
+
+        // Endpoint 2 / Warehouse & Routing output fields
+        public Dictionary<int, int> ProductWarehouseMap { get; set; } = new();
+        public List<ProductWarehouseAssignment> WarehouseAllocations { get; set; } = new();
+        public List<int> UnallocatedProductIds { get; set; } = new();
+        public List<RelocationDetail> Relocations { get; set; } = new();
+        public Dictionary<string, double> ShortestDistances { get; set; } = new();
+        public bool IsCommitted { get; set; }
     }
 }

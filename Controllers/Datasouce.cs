@@ -1,11 +1,8 @@
-﻿
-using LogiRoute.Algorithms;
-using LogiRoute.Algorithms.Warehouse;
+﻿using LogiRoute.Algorithms;
 using LogiRoute.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.SqlClient;
 using System.Data;
-using System.Linq;
 
 namespace LogiRoute.Controllers
 {
@@ -44,6 +41,10 @@ namespace LogiRoute.Controllers
                 });
             }
         }
+
+        // ==========================================
+        // ENDPOINT 1: CONTAINER OPTIMIZATION (KEPT INTACT)
+        // ==========================================
         [HttpPost("Optimize")]
         public ActionResult<OptimizationResult> Optimize(
             [FromBody] OptimizationRequest request)
@@ -103,14 +104,13 @@ namespace LogiRoute.Controllers
         }
 
         // ==========================================
-        // API 2: WAREHOUSE OPTIMIZATION
+        // ENDPOINT 2: DP WAREHOUSE ALLOCATION + RELOCATION + FLOYD-WARSHALL
         // ==========================================
         [HttpPost("Warehouse")]
-        public IActionResult OptimizeWarehouse([FromBody] OptimizationResult request)
+        public ActionResult<OptimizationResult> OptimizeWarehouse([FromBody] OptimizationResult request)
         {
             try
             {
-                // 1. Validate API 1 result.
                 if (request == null)
                 {
                     return BadRequest(new
@@ -129,8 +129,7 @@ namespace LogiRoute.Controllers
                     });
                 }
 
-                if (request.Warehouses == null ||
-                    request.Warehouses.Count == 0)
+                if (request.Warehouses == null || request.Warehouses.Count == 0)
                 {
                     return BadRequest(new
                     {
@@ -148,8 +147,8 @@ namespace LogiRoute.Controllers
                     });
                 }
 
-                // 2. Get incoming products from API 1 result.
                 var incomingProductDetails = request.Trucks
+                    .Where(x => x.Products != null)
                     .SelectMany(x => x.Products)
                     .GroupBy(x => x.ProductID)
                     .ToDictionary(
@@ -166,12 +165,10 @@ namespace LogiRoute.Controllers
                     });
                 }
 
-                // 3. Selected warehouse IDs.
                 var selectedWarehouseIDs = request.Warehouses
                     .Select(x => x.WarehouseID)
                     .ToHashSet();
 
-                // 4. Load product details from database.
                 DataTable productTable = DbManagement.GetData("Products");
 
                 var allProducts = productTable.AsEnumerable()
@@ -187,7 +184,6 @@ namespace LogiRoute.Controllers
                     })
                     .ToList();
 
-                // Preserve mandatory status from API 1 result.
                 foreach (var product in allProducts)
                 {
                     if (incomingProductDetails.TryGetValue(
@@ -197,7 +193,6 @@ namespace LogiRoute.Controllers
                     }
                 }
 
-                // Validate that all incoming products exist in DB.
                 var databaseProductIDs = allProducts
                     .Select(x => x.ProductID)
                     .ToHashSet();
@@ -216,9 +211,7 @@ namespace LogiRoute.Controllers
                     });
                 }
 
-                // 5. Load existing warehouse inventory.
-                DataTable inventoryTable =
-                    DbManagement.GetData("WarehouseProducts");
+                DataTable inventoryTable = DbManagement.GetData("WarehouseProducts");
 
                 var inventory = inventoryTable.AsEnumerable()
                     .Select(row => new WarehouseInventory
@@ -231,9 +224,7 @@ namespace LogiRoute.Controllers
                     .Where(x => selectedWarehouseIDs.Contains(x.WarehouseID))
                     .ToList();
 
-                // 6. Load company-wise warehouse allocations.
-                DataTable allocationTable =
-                    DbManagement.GetData("WarehouseCompanyAllocation");
+                DataTable allocationTable = DbManagement.GetData("WarehouseCompanyAllocation");
 
                 var companyAllocations = allocationTable.AsEnumerable()
                     .Select(row => new WarehouseCompanyAllocation
@@ -246,124 +237,97 @@ namespace LogiRoute.Controllers
                     .Where(x => selectedWarehouseIDs.Contains(x.WarehouseID))
                     .ToList();
 
-                var GlobalWarehouseAllocator = new GlobalWarehouseAllocator();
-                // 7. Run Global Warehouse Bottom-Up Sparse DP.
-                var allocationResult = GlobalWarehouseAllocator.Allocate(
+                // Load road distances table (RoadID, FromWarehouseID, ToWarehouseID, DistanceKM)
+                DataTable roadsTable = DbManagement.GetData("WarehouseRoads");
+
+                var edgeDistances = new Dictionary<(int FromWarehouseID, int ToWarehouseID), double>();
+
+                foreach (DataRow row in roadsTable.Rows)
+                {
+                    int fromId = Convert.ToInt32(row["FromWarehouseID"]);
+                    int toId = Convert.ToInt32(row["ToWarehouseID"]);
+                    double distKm = Convert.ToDouble(row["DistanceKM"]);
+
+                    if (!edgeDistances.TryGetValue((fromId, toId), out double existingFwd) || distKm < existingFwd)
+                        edgeDistances[(fromId, toId)] = distKm;
+
+                    if (!edgeDistances.ContainsKey((toId, fromId)))
+                        edgeDistances[(toId, fromId)] = distKm;
+                }
+
+                var allocator = new GlobalWarehouseAllocator();
+
+                var res = allocator.AllocateWithRelocationAndRouting(
                     request,
                     request.Warehouses,
                     companyAllocations,
                     inventory,
-                    allProducts
+                    allProducts,
+                    edgeDistances
                 );
 
-                if (!allocationResult.Success)
+                if (!res.Success)
                 {
-                    return BadRequest(new
-                    {
-                        Success = false,
-                        Message = allocationResult.Message
-                    });
+                    request.Success = false;
+                    request.Message = res.Message;
+                    request.Status = "NoFeasibleAllocation";
+                    return BadRequest(request);
                 }
 
-                // 8. Build incoming product allocation details.
-                var allocatedProducts = allocationResult.ProductWarehouseMap
-                    .Select(x =>
+                request.ProductWarehouseMap = res.ProductWarehouseMap;
+                request.UnallocatedProductIds = res.UnallocatedProductIds;
+                request.Relocations = res.Relocations;
+                request.ShortestDistances = res.ShortestDistances;
+                request.GeneratedTransitions = res.GeneratedTransitions;
+                request.MaxStatesInLayer = res.MaxStatesInLayer;
+                request.WeightUtilizationPercent = res.WeightUtilizationPercent;
+                request.VolumeUtilizationPercent = res.VolumeUtilizationPercent;
+                request.BalancedUtilizationPercent = res.BalancedUtilizationPercent;
+                request.Message = res.Message;
+                request.Status = res.UnallocatedProductIds.Count == 0
+                    ? "Completed"
+                    : "PartiallyAllocated";
+
+                request.WarehouseAllocations = res.ProductWarehouseMap
+                    .Select(kv =>
                     {
-                        var product = allProducts.First(
-                            p => p.ProductID == x.Key
-                        );
+                        var prod = allProducts.First(p => p.ProductID == kv.Key);
+                        var wh = request.Warehouses.First(w => w.WarehouseID == kv.Value);
+                        var inc = incomingProductDetails[kv.Key];
 
-                        var warehouse = request.Warehouses.First(
-                            w => w.WarehouseID == x.Value
-                        );
-
-                        var incoming = incomingProductDetails[x.Key];
-
-                        return new
+                        return new ProductWarehouseAssignment
                         {
-                            ProductID = product.ProductID,
-                            ProductName = product.ProductName,
-                            CompanyID = product.CompanyID,
-
-                            WarehouseID = warehouse.WarehouseID,
-                            WarehouseName = warehouse.WarehouseName,
-
-                            Value = incoming.Value,
-                            Weight = product.Weight,
-                            Volume = product.Volume,
-
-                            IsMandatory = incoming.IsMandatory
+                            ProductID = prod.ProductID,
+                            ProductName = prod.ProductName,
+                            CompanyID = prod.CompanyID,
+                            WarehouseID = wh.WarehouseID,
+                            WarehouseName = wh.WarehouseName,
+                            Weight = prod.Weight,
+                            Volume = prod.Volume,
+                            Value = inc.Value,
+                            IsMandatory = inc.IsMandatory
                         };
                     })
                     .ToList();
 
-                // 9. Build unallocated product details.
-                var unallocatedProducts = allocationResult.UnallocatedProductIds
-                    .Select(id =>
-                    {
-                        var product = allProducts.First(
-                            p => p.ProductID == id
-                        );
-
-                        var incoming = incomingProductDetails[id];
-
-                        return new
-                        {
-                            ProductID = product.ProductID,
-                            ProductName = product.ProductName,
-                            CompanyID = product.CompanyID,
-
-                            Weight = product.Weight,
-                            Volume = product.Volume,
-
-                            IsMandatory = incoming.IsMandatory,
-
-                            Reason = "No eligible warehouse has sufficient available capacity."
-                        };
-                    })
-                    .ToList();
-
-                // 10. Return warehouse DP result.
-                return Ok(new
+                foreach (var truck in request.Trucks)
                 {
-                    Success = true,
-                    IsOptimal = true,
+                    truck.TargetWarehouseIDs = res.TruckWarehouses.TryGetValue(truck.TruckID, out var whList)
+                        ? whList
+                        : new List<int>();
 
-                    Status = unallocatedProducts.Count == 0
-                        ? "Completed"
-                        : "PartiallyAllocated",
+                    truck.TruckRelocations = res.TruckRelocations.TryGetValue(truck.TruckID, out var relList)
+                        ? relList
+                        : new List<RelocationDetail>();
 
-                    Message = unallocatedProducts.Count == 0
-                        ? "All incoming products were allocated successfully."
-                        : "Some incoming products could not be allocated.",
-
-                    SelectedWarehouses = request.Warehouses,
-
-                    Allocations = allocatedProducts,
-
-                    UnallocatedProducts = unallocatedProducts,
-
-                    DPStatistics = new
+                    if (res.TruckRoutes.TryGetValue(truck.TruckID, out var routeInfo))
                     {
-                        GeneratedTransitions =
-                            allocationResult.GeneratedTransitions,
-
-                        MaxStatesInLayer =
-                            allocationResult.MaxStatesInLayer
-                    },
-
-                    Utilization = new
-                    {
-                        WeightUtilizationPercent =
-                            allocationResult.WeightUtilizationPercent,
-
-                        VolumeUtilizationPercent =
-                            allocationResult.VolumeUtilizationPercent,
-
-                        BalancedUtilizationPercent =
-                            allocationResult.BalancedUtilizationPercent
+                        truck.ShortestRouteWarehouseIDs = routeInfo.Route;
+                        truck.ShortestRouteDistance = routeInfo.Distance;
                     }
-                });
+                }
+
+                return Ok(request);
             }
             catch (SqlException ex)
             {
@@ -380,6 +344,125 @@ namespace LogiRoute.Controllers
                 {
                     Success = false,
                     Message = "Warehouse optimization failed.",
+                    Error = ex.Message
+                });
+            }
+        }
+
+        // ==========================================
+        // ENDPOINT 3: COMMIT ALLOCATIONS & RELOCATIONS TO DATABASE
+        // ==========================================
+        [HttpPost("Commit")]
+        public IActionResult CommitWarehouseOperations([FromBody] OptimizationResult request)
+        {
+            try
+            {
+                if (request == null || !request.Success)
+                {
+                    return BadRequest(new
+                    {
+                        Success = false,
+                        Message = "Valid warehouse optimization result is required to commit."
+                    });
+                }
+
+                // 1. Apply relocations
+                if (request.Relocations != null)
+                {
+                    foreach (var rel in request.Relocations)
+                    {
+                        if (rel.Quantity <= 0) continue;
+
+                        DbManagement.ExecuteNonQuery(
+                            @"UPDATE [WarehouseProducts]
+                              SET Quantity = Quantity - @Qty
+                              WHERE WarehouseID = @SrcWh AND ProductID = @ProdId AND CompanyID = @CompId",
+                            new SqlParameter("@Qty", rel.Quantity),
+                            new SqlParameter("@SrcWh", rel.SourceWarehouseID),
+                            new SqlParameter("@ProdId", rel.ProductID),
+                            new SqlParameter("@CompId", rel.CompanyID)
+                        );
+
+                        DbManagement.ExecuteNonQuery(
+                            @"DELETE FROM [WarehouseProducts]
+                              WHERE WarehouseID = @SrcWh AND ProductID = @ProdId AND CompanyID = @CompId AND Quantity <= 0",
+                            new SqlParameter("@SrcWh", rel.SourceWarehouseID),
+                            new SqlParameter("@ProdId", rel.ProductID),
+                            new SqlParameter("@CompId", rel.CompanyID)
+                        );
+
+                        int updatedDest = DbManagement.ExecuteNonQuery(
+                            @"UPDATE [WarehouseProducts]
+                              SET Quantity = Quantity + @Qty
+                              WHERE WarehouseID = @DestWh AND ProductID = @ProdId AND CompanyID = @CompId",
+                            new SqlParameter("@Qty", rel.Quantity),
+                            new SqlParameter("@DestWh", rel.DestinationWarehouseID),
+                            new SqlParameter("@ProdId", rel.ProductID),
+                            new SqlParameter("@CompId", rel.CompanyID)
+                        );
+
+                        if (updatedDest == 0)
+                        {
+                            DbManagement.ExecuteNonQuery(
+                                @"INSERT INTO [WarehouseProducts] (WarehouseID, ProductID, CompanyID, Quantity)
+                                  VALUES (@DestWh, @ProdId, @CompId, @Qty)",
+                                new SqlParameter("@DestWh", rel.DestinationWarehouseID),
+                                new SqlParameter("@ProdId", rel.ProductID),
+                                new SqlParameter("@CompId", rel.CompanyID),
+                                new SqlParameter("@Qty", rel.Quantity)
+                            );
+                        }
+                    }
+                }
+
+                // 2. Add incoming allocated products into assigned warehouses
+                if (request.WarehouseAllocations != null)
+                {
+                    foreach (var alloc in request.WarehouseAllocations)
+                    {
+                        int updated = DbManagement.ExecuteNonQuery(
+                            @"UPDATE [WarehouseProducts]
+                              SET Quantity = Quantity + 1
+                              WHERE WarehouseID = @WhId AND ProductID = @ProdId AND CompanyID = @CompId",
+                            new SqlParameter("@WhId", alloc.WarehouseID),
+                            new SqlParameter("@ProdId", alloc.ProductID),
+                            new SqlParameter("@CompId", alloc.CompanyID)
+                        );
+
+                        if (updated == 0)
+                        {
+                            DbManagement.ExecuteNonQuery(
+                                @"INSERT INTO [WarehouseProducts] (WarehouseID, ProductID, CompanyID, Quantity)
+                                  VALUES (@WhId, @ProdId, @CompId, 1)",
+                                new SqlParameter("@WhId", alloc.WarehouseID),
+                                new SqlParameter("@ProdId", alloc.ProductID),
+                                new SqlParameter("@CompId", alloc.CompanyID)
+                            );
+                        }
+                    }
+                }
+
+                request.IsCommitted = true;
+                request.Status = "Committed";
+                request.Message = "All warehouse allocations and relocations committed to database successfully.";
+
+                return Ok(request);
+            }
+            catch (SqlException ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "Database error while committing warehouse operations.",
+                    Error = ex.Message
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "Failed to commit warehouse operations.",
                     Error = ex.Message
                 });
             }

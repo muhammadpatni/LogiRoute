@@ -9,7 +9,6 @@
         public int CompanyID { get; set; }
 
         public int Quantity { get; set; }
-    
+
     }
 }
-        

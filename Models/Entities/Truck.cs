@@ -1,4 +1,4 @@
-﻿namespace LogiRoute.Models
+namespace LogiRoute.Models
 {
     public class Truck
     {
@@ -7,5 +7,4 @@
         public int MaxWeight { get; set; }
         public int MaxVolume { get; set; }
     }
-
 }

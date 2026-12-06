@@ -12,36 +12,12 @@ public class ContainerOptimizer
         int truckCount,
         OptimizationResult result)
     {
-        int mandatoryCount = products.Count(p => p.IsMandatory);
-        int optionalCount = products.Count - mandatoryCount;
-
-        // Mandatory: T choices
-        // Optional: T choices + 1 skip choice
-        //
-        // Total = T^M * (T + 1)^O
-
-        double log10 = 0;
-
-        if (mandatoryCount > 0)
-            log10 += mandatoryCount * Math.Log10(truckCount);
-
-        if (optionalCount > 0)
-            log10 += optionalCount * Math.Log10(truckCount + 1);
-
-        result.GrowthFormula =
-            $"{truckCount}^{mandatoryCount} * ({truckCount} + 1)^{optionalCount}";
-
-        result.GrowthRate =
-            $"O({truckCount}^{mandatoryCount} * ({truckCount} + 1)^{optionalCount})";
-
-        result.ProblemClassification = "NP-Hard";
-
-        result.GrowthCategory = "Exponential";
-
-        result.Log10PossibleAssignments = log10;
-
-        result.ApproximatePossibleAssignments =
-            $"Approximately 10^{log10:F2}";
+        result.GrowthFormula = $"Products={products.Count}; trucks={truckCount}; transitions are measured during DP.";
+        result.GrowthRate = "O(P × S_max × T) for the bounded sparse DP";
+        result.ProblemClassification = "Sparse capacity-state dynamic programming";
+        result.GrowthCategory = "State-dependent; beam-bounded when pruning is needed";
+        result.Log10PossibleAssignments = 0;
+        result.ApproximatePossibleAssignments = "Not enumerated; DP state and transition counts are reported.";
     }
 
     // ---------------------------------------
@@ -202,6 +178,7 @@ public class ContainerOptimizer
 
         int maxStatesInLayer = 1;
         int processedProducts = 0;
+        bool wasPruned = false;
 
         long generatedTransitions = 0;
 
@@ -324,7 +301,7 @@ public class ContainerOptimizer
             }
 
             // ---------------------------------------
-            // 7. Check State Limit
+            // 7. Check State Limit (Beam-Prune instead of failing)
             // ---------------------------------------
 
             maxStatesInLayer = Math.Max(
@@ -332,12 +309,23 @@ public class ContainerOptimizer
                 nextDP.Count
             );
 
-            if (nextDP.Count > options.MaxStatesPerLayer)
+            long targetBeam = truckCount >= 6 ? 4000L : (truckCount >= 4 ? 10000L : 25000L);
+            if (nextDP.Count > options.MaxStatesPerLayer || (wasPruned && nextDP.Count > targetBeam))
             {
-                return Failure(
-                    "StateLimitReached",
-                    "Maximum DP states limit reached. Optimal solution is not guaranteed."
-                );
+                wasPruned = true;
+                int keepCount = (int)Math.Min(options.MaxStatesPerLayer, targetBeam);
+                long fleetCapSum = trucks.Sum(t => (long)t.MaxWeight + t.MaxVolume);
+
+                nextDP = nextDP
+                    .OrderByDescending(kv => kv.Value.TotalValue)
+                    .ThenBy(kv =>
+                    {
+                        long used = 0;
+                        for (int i = 0; i < kv.Value.Usage.Length; i++) used += kv.Value.Usage[i];
+                        return fleetCapSum > 0 ? (double)used / fleetCapSum : used;
+                    })
+                    .Take(keepCount)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
             }
 
             // ---------------------------------------
@@ -431,6 +419,7 @@ public class ContainerOptimizer
             generatedTransitions,
             maxStatesInLayer,
             currentDP.Count,
+            wasPruned,
             stopwatch,
             result
         );
@@ -457,6 +446,7 @@ public class ContainerOptimizer
         long generatedTransitions,
         int maxStatesInLayer,
         int finalStateCount,
+        bool wasPruned,
         Stopwatch stopwatch,
         OptimizationResult result)
     {
@@ -500,7 +490,8 @@ public class ContainerOptimizer
                         Value = p.Value,
                         Weight = p.Weight,
                         Volume = p.Volume,
-                        IsMandatory = p.IsMandatory
+                        IsMandatory = p.IsMandatory,
+                        CompanyID = p.CompanyID
                     })
                     .ToList();
 
@@ -583,10 +574,12 @@ public class ContainerOptimizer
         stopwatch.Stop();
 
         result.Success = true;
-        result.IsOptimal = true;
+        result.IsOptimal = !wasPruned;
 
-        result.Status = "Optimal";
-        result.Message = "Optimal allocation found.";
+        result.Status = wasPruned ? "NearOptimal" : "Optimal";
+        result.Message = wasPruned
+            ? "Allocation found using bounded-beam DP pruning."
+            : "Optimal allocation found.";
 
         result.TotalValue = bestState.TotalValue;
 
@@ -600,6 +593,7 @@ public class ContainerOptimizer
         result.GeneratedTransitions = generatedTransitions;
         result.MaxStatesInLayer = maxStatesInLayer;
         result.FinalStateCount = finalStateCount;
+        result.GrowthFormula = $"{generatedTransitions:N0} generated transitions; peak layer {maxStatesInLayer:N0} states.";
 
         result.Trucks = truckResults;
 

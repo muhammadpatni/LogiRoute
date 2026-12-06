@@ -1,6 +1,6 @@
-﻿namespace LogiRoute.Models
+namespace LogiRoute.Models
 {
-    public class AllocatedProductResult
+    public class Product
     {
         public int ProductID { get; set; }
         public string ProductName { get; set; } = string.Empty;

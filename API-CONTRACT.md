@@ -50,11 +50,11 @@ Response excerpt:
 
 ## 2. Warehouse allocation, relocation and routing
 
-Request: the complete successful `/Optimize` response. The endpoint validates selected truck/warehouse capacities and incoming product metadata against database masters. New incoming products are assigned only to selected warehouses. Existing inventory and company allocations are loaded across all warehouses for relocation planning; relocation may use any database warehouse that satisfies company quota, total capacity, truck remaining capacity and shortest-path constraints. It allocates all loaded products or returns HTTP 400; it does not report partial allocation as success.
+Request: the complete successful `/Optimize` response. The endpoint validates selected truck/warehouse capacities and incoming product metadata against database masters. New incoming products prefer the selected warehouses (relocating existing inventory out when needed to free space). If a selected warehouse has no company quota or insufficient remaining capacity for a product even after relocation, the product may be routed/relocated to another reachable database warehouse that satisfies company quota, total capacity, and shortest-path constraints. Existing inventory and company allocations are loaded across all warehouses for relocation planning; relocation may use any database warehouse that satisfies company quota, total capacity, truck remaining capacity and shortest-path constraints. It allocates all loaded products or returns HTTP 400; it does not report partial allocation as success.
 
 Successful response adds or updates:
 
-- `WarehouseAllocations` and `ProductWarehouseMap` for selected warehouses only.
+- `WarehouseAllocations` and `ProductWarehouseMap` (preferring selected warehouses, with eligible database warehouses as fallback/relocation targets).
 - `UnallocatedProductIds` and `UnallocatedProductReasons` (empty on success).
 - `Relocations`, with `ProductID`, `ProductName`, `CompanyID`, `Weight`, `Volume`, `Value`, `Quantity`, `SourceWarehouseID`, `DestinationWarehouseID`, `PossibleDestinationWarehouseIDs`, `TruckID`, `ShortestPathCost` and `PathWarehouseIDs`.
 - `WarehouseAnalysis`, including before/after/remaining weight and volume, product counts, utilization and DP state/timing metrics.

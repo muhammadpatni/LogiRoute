@@ -68,25 +68,33 @@ namespace LogiRoute.Services
                             @"UPDATE [WarehouseProducts]
                               SET Quantity = Quantity - @Qty
                               WHERE WarehouseID = @SourceWarehouseID AND ProductID = @ProductID
-                                AND CompanyID = @CompanyID AND Quantity >= @Qty",
+                                AND CompanyID = @CompanyID AND Quantity > @Qty",
                             token,
                             new SqlParameter("@Qty", SqlDbType.Int) { Value = relocation.Quantity },
                             new SqlParameter("@SourceWarehouseID", SqlDbType.Int) { Value = relocation.SourceWarehouseID },
                             new SqlParameter("@ProductID", SqlDbType.Int) { Value = relocation.ProductID },
                             new SqlParameter("@CompanyID", SqlDbType.Int) { Value = relocation.CompanyID });
-                        if (sourceRows != 1)
-                            throw new InvalidOperationException($"Source inventory is missing or insufficient for product {relocation.ProductID} at warehouse {relocation.SourceWarehouseID}.");
 
-                        await DbManagement.ExecuteNonQueryAsync(
-                            connection,
-                            transaction,
-                            @"DELETE FROM [WarehouseProducts]
-                              WHERE WarehouseID = @SourceWarehouseID AND ProductID = @ProductID
-                                AND CompanyID = @CompanyID AND Quantity <= 0",
-                            token,
-                            new SqlParameter("@SourceWarehouseID", SqlDbType.Int) { Value = relocation.SourceWarehouseID },
-                            new SqlParameter("@ProductID", SqlDbType.Int) { Value = relocation.ProductID },
-                            new SqlParameter("@CompanyID", SqlDbType.Int) { Value = relocation.CompanyID });
+                        if (sourceRows == 0)
+                        {
+                            int deletedRows = await DbManagement.ExecuteNonQueryAsync(
+                                connection,
+                                transaction,
+                                @"DELETE FROM [WarehouseProducts]
+                                  WHERE WarehouseID = @SourceWarehouseID AND ProductID = @ProductID
+                                    AND CompanyID = @CompanyID AND Quantity = @Qty",
+                                token,
+                                new SqlParameter("@Qty", SqlDbType.Int) { Value = relocation.Quantity },
+                                new SqlParameter("@SourceWarehouseID", SqlDbType.Int) { Value = relocation.SourceWarehouseID },
+                                new SqlParameter("@ProductID", SqlDbType.Int) { Value = relocation.ProductID },
+                                new SqlParameter("@CompanyID", SqlDbType.Int) { Value = relocation.CompanyID });
+                            if (deletedRows != 1)
+                                throw new InvalidOperationException($"Source inventory is missing or insufficient for product {relocation.ProductID} at warehouse {relocation.SourceWarehouseID}.");
+                        }
+                        else if (sourceRows != 1)
+                        {
+                            throw new InvalidOperationException($"Duplicate source inventory rows exist for product {relocation.ProductID} at warehouse {relocation.SourceWarehouseID}.");
+                        }
 
                         int destinationRows = await DbManagement.ExecuteNonQueryAsync(
                             connection,

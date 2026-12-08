@@ -11,6 +11,8 @@ namespace LogiRoute.Algorithms
             public long[] CompanyUsage { get; set; } = Array.Empty<long>();
             public int[] Assignments { get; set; } = Array.Empty<int>();
             public int AllocatedCount { get; set; }
+            public int SelectedWarehouseCount { get; set; }
+            public double FallbackDistance { get; set; }
             public int StrictQuotaCount { get; set; }
             public long TotalWeight { get; set; }
             public long TotalVolume { get; set; }
@@ -97,11 +99,19 @@ namespace LogiRoute.Algorithms
                 return Fail("InvalidInput", "Duplicate ProductID found in Products data.");
 
             relocationWarehouses ??= warehouses;
+            if (relocationWarehouses.Any(x => x.MaxWeight < 0 || x.MaxVolume < 0))
+                return Fail("InvalidInput", "Relocation warehouse capacity cannot be negative.");
             if (relocationWarehouses.Select(x => x.WarehouseID).Distinct().Count() != relocationWarehouses.Count)
                 return Fail("InvalidInput", "Duplicate WarehouseID found in relocation warehouse data.");
 
+            var selectedWarehouseIds = warehouses.Select(x => x.WarehouseID).ToHashSet();
+            var allCandidateWarehouses = warehouses
+                .Concat(relocationWarehouses.Where(w => !selectedWarehouseIds.Contains(w.WarehouseID)))
+                .ToList();
+
             var warehouseMap = warehouses.ToDictionary(x => x.WarehouseID);
             var relocationWarehouseMap = relocationWarehouses.ToDictionary(x => x.WarehouseID);
+            var allCandidateWarehouseMap = allCandidateWarehouses.ToDictionary(x => x.WarehouseID);
             var productMap = allProducts.ToDictionary(x => x.ProductID);
 
             if (allProducts.Any(product => product.ProductID <= 0 || product.CompanyID <= 0 || product.Weight < 0 || product.Volume < 0))
@@ -120,11 +130,11 @@ namespace LogiRoute.Algorithms
                 return Fail("InvalidInventory", "Warehouse inventory company does not match the product master company.");
 
             companyAllocations = companyAllocations
-                .Where(x => relocationWarehouseMap.ContainsKey(x.WarehouseID))
+                .Where(x => allCandidateWarehouseMap.ContainsKey(x.WarehouseID))
                 .ToList();
 
             inventory = inventory
-                .Where(x => relocationWarehouseMap.ContainsKey(x.WarehouseID))
+                .Where(x => allCandidateWarehouseMap.ContainsKey(x.WarehouseID))
                 .ToList();
 
             if (companyAllocations.Any(x => x.WeightAllocation < 0 || x.VolumeAllocation < 0))
@@ -138,7 +148,7 @@ namespace LogiRoute.Algorithms
 
             var allocationMap = companyAllocations.ToDictionary(x => (x.WarehouseID, x.CompanyID));
 
-            foreach (var warehouse in relocationWarehouses)
+            foreach (var warehouse in allCandidateWarehouses)
             {
                 long allocatedWeight = companyAllocations
                     .Where(x => x.WarehouseID == warehouse.WarehouseID)
@@ -212,9 +222,9 @@ namespace LogiRoute.Algorithms
                 .ToList();
 
             (Dictionary<int, (long W, long V)> whUsage, Dictionary<(int WId, int CId), (long W, long V)> compUsage)
-                ComputeUsage(List<WarehouseInventory> inv)
+                ComputeAllUsage(List<WarehouseInventory> inv)
             {
-                var wU = warehouses.ToDictionary(w => w.WarehouseID, _ => (W: 0L, V: 0L));
+                var wU = allCandidateWarehouses.ToDictionary(w => w.WarehouseID, _ => (W: 0L, V: 0L));
                 var cU = companyAllocations.ToDictionary(a => (a.WarehouseID, a.CompanyID), _ => (W: 0L, V: 0L));
 
                 foreach (var item in inv)
@@ -233,42 +243,39 @@ namespace LogiRoute.Algorithms
                 return (wU, cU);
             }
 
-            (Dictionary<int, (long W, long V)> whUsage, Dictionary<(int WId, int CId), (long W, long V)> compUsage)
-                ComputeRelocationUsage(List<WarehouseInventory> inv)
+            double GetMinDistanceFromSelected(int targetWhId)
             {
-                var wU = relocationWarehouses.ToDictionary(w => w.WarehouseID, _ => (W: 0L, V: 0L));
-                var cU = companyAllocations.ToDictionary(a => (a.WarehouseID, a.CompanyID), _ => (W: 0L, V: 0L));
+                if (selectedWarehouseIds.Contains(targetWhId) || shortestDistances == null)
+                    return 0;
 
-                foreach (var item in inv)
+                double best = double.PositiveInfinity;
+                foreach (var sw in warehouses)
                 {
-                    if (item.Quantity <= 0 || !productMap.TryGetValue(item.ProductID, out var prod)) continue;
-                    long wt = (long)prod.Weight * item.Quantity;
-                    long vol = (long)prod.Volume * item.Quantity;
-                    wU[item.WarehouseID] = (wU[item.WarehouseID].W + wt, wU[item.WarehouseID].V + vol);
-
-                    var key = (item.WarehouseID, prod.CompanyID);
-                    if (cU.ContainsKey(key))
-                        cU[key] = (cU[key].W + wt, cU[key].V + vol);
+                    if (shortestDistances.TryGetValue($"{sw.WarehouseID}->{targetWhId}", out double forward) && double.IsFinite(forward))
+                        best = Math.Min(best, forward);
+                    if (shortestDistances.TryGetValue($"{targetWhId}->{sw.WarehouseID}", out double reverse) && double.IsFinite(reverse))
+                        best = Math.Min(best, reverse);
                 }
-                return (wU, cU);
+                return best;
             }
 
-            var (beforeWhUsage, _) = ComputeUsage(workingInventory);
-
-            int wCount = warehouses.Count;
+            var (beforeWhUsage, _) = ComputeAllUsage(workingInventory);
 
             // Track cumulative reservations from earlier incoming products during relocation planning
-            var reservedWh = relocationWarehouses.ToDictionary(w => w.WarehouseID, _ => (W: 0L, V: 0L));
+            var reservedWh = allCandidateWarehouses.ToDictionary(w => w.WarehouseID, _ => (W: 0L, V: 0L));
             var reservedComp = companyAllocations.ToDictionary(a => (a.WarehouseID, a.CompanyID), _ => (W: 0L, V: 0L));
 
             var relocations = new List<RelocationDetail>();
+            var companiesNeedingFallback = new HashSet<int>();
 
-            foreach (var inc in incomingList)
+            Warehouse? TryReserveOrRelocate(
+                (int ProductID, string ProductName, int CompanyID, int Weight, int Volume, int TruckID, bool IsMandatory, decimal Value) inc,
+                List<Warehouse> candidateSources,
+                bool orderByDistanceFromSelected)
             {
-                var (wU, cU) = ComputeUsage(workingInventory);
+                var (wU, cU) = ComputeAllUsage(workingInventory);
 
-                // 1) Check if incoming fits strictly under company allocation (including prior reservations)
-                var strictFitWh = warehouses
+                var directCandidates = candidateSources
                     .Where(w =>
                     {
                         var key = (w.WarehouseID, inc.CompanyID);
@@ -281,9 +288,18 @@ namespace LogiRoute.Algorithms
                                curC.V + resC.V + inc.Volume <= alloc.VolumeAllocation &&
                                curW.W + resW.W + inc.Weight <= w.MaxWeight &&
                                curW.V + resW.V + inc.Volume <= w.MaxVolume;
-                    })
-                    .OrderByDescending(w => (w.MaxWeight - wU[w.WarehouseID].W - reservedWh[w.WarehouseID].W) +
-                                           (w.MaxVolume - wU[w.WarehouseID].V - reservedWh[w.WarehouseID].V))
+                    });
+
+                var strictFitWh = (orderByDistanceFromSelected
+                    ? directCandidates
+                        .OrderBy(w => GetMinDistanceFromSelected(w.WarehouseID))
+                        .ThenByDescending(w => (w.MaxWeight - wU[w.WarehouseID].W - reservedWh[w.WarehouseID].W) +
+                                               (w.MaxVolume - wU[w.WarehouseID].V - reservedWh[w.WarehouseID].V))
+                        .ThenBy(w => w.WarehouseID)
+                    : directCandidates
+                        .OrderByDescending(w => (w.MaxWeight - wU[w.WarehouseID].W - reservedWh[w.WarehouseID].W) +
+                                                (w.MaxVolume - wU[w.WarehouseID].V - reservedWh[w.WarehouseID].V))
+                        .ThenBy(w => w.WarehouseID))
                     .FirstOrDefault();
 
                 if (strictFitWh != null)
@@ -291,40 +307,134 @@ namespace LogiRoute.Algorithms
                     var key = (strictFitWh.WarehouseID, inc.CompanyID);
                     reservedWh[strictFitWh.WarehouseID] = (reservedWh[strictFitWh.WarehouseID].W + inc.Weight, reservedWh[strictFitWh.WarehouseID].V + inc.Volume);
                     reservedComp[key] = (reservedComp[key].W + inc.Weight, reservedComp[key].V + inc.Volume);
-                    continue;
+                    return strictFitWh;
                 }
 
-                // 2) Try relocating existing inventory of this company to free space in a selected warehouse
-                bool freedSpace = false;
-
-                var candidateSources = warehouses
+                var relocSources = candidateSources
                     .Where(w => allocationMap.ContainsKey((w.WarehouseID, inc.CompanyID)))
+                    .OrderBy(w => orderByDistanceFromSelected ? GetMinDistanceFromSelected(w.WarehouseID) : 0)
+                    .ThenBy(w => w.WarehouseID)
                     .ToList();
 
-                foreach (var sourceWh in candidateSources)
+                Warehouse? bestSourceWh = null;
+                List<WarehouseInventory>? bestInv = null;
+                Dictionary<int, (long Weight, long Volume)>? bestTrucks = null;
+                List<RelocationDetail>? bestAddedRelocs = null;
+                double bestRelocCost = double.PositiveInfinity;
+
+                var masterInvSnapshot = workingInventory.Select(x => new WarehouseInventory
                 {
+                    WarehouseID = x.WarehouseID,
+                    ProductID = x.ProductID,
+                    CompanyID = x.CompanyID,
+                    Quantity = x.Quantity
+                }).ToList();
+                var masterTruckSnapshot = new Dictionary<int, (long Weight, long Volume)>(truckRemaining);
+                int masterRelocCount = relocations.Count;
+
+                foreach (var sourceWh in relocSources)
+                {
+                    workingInventory = masterInvSnapshot.Select(x => new WarehouseInventory
+                    {
+                        WarehouseID = x.WarehouseID,
+                        ProductID = x.ProductID,
+                        CompanyID = x.CompanyID,
+                        Quantity = x.Quantity
+                    }).ToList();
+                    truckRemaining = new Dictionary<int, (long Weight, long Volume)>(masterTruckSnapshot);
+                    if (relocations.Count > masterRelocCount)
+                        relocations.RemoveRange(masterRelocCount, relocations.Count - masterRelocCount);
+                    var resetUsage = ComputeAllUsage(workingInventory);
+                    wU = resetUsage.whUsage;
+                    cU = resetUsage.compUsage;
+
                     var sourceKey = (sourceWh.WarehouseID, inc.CompanyID);
                     var sourceAlloc = allocationMap[sourceKey];
 
+                    long initNeedW = Math.Max(0, (cU[sourceKey].W + reservedComp[sourceKey].W + inc.Weight) - sourceAlloc.WeightAllocation);
+                    long initNeedV = Math.Max(0, (cU[sourceKey].V + reservedComp[sourceKey].V + inc.Volume) - sourceAlloc.VolumeAllocation);
+                    long initWhNeedW = Math.Max(0, (wU[sourceWh.WarehouseID].W + reservedWh[sourceWh.WarehouseID].W + inc.Weight) - sourceWh.MaxWeight);
+                    long initWhNeedV = Math.Max(0, (wU[sourceWh.WarehouseID].V + reservedWh[sourceWh.WarehouseID].V + inc.Volume) - sourceWh.MaxVolume);
+                    long deficitW = Math.Max(initNeedW, initWhNeedW);
+                    long deficitV = Math.Max(initNeedV, initWhNeedV);
+                    bool needSameCompanyOnly = initNeedW > 0 || initNeedV > 0;
+
+                    double MinLegalDestDist(WarehouseInventory invItem)
+                    {
+                        var p = productMap[invItem.ProductID];
+                        if (!optimizationResult.Trucks.Any(t =>
+                                truckRemaining.TryGetValue(t.TruckID, out var rem) &&
+                                rem.Weight >= p.Weight && rem.Volume >= p.Volume))
+                            return double.PositiveInfinity;
+
+                        double minD = double.PositiveInfinity;
+                        foreach (var dest in relocationWarehouses)
+                        {
+                            if (dest.WarehouseID == sourceWh.WarehouseID) continue;
+                            var dKey = (dest.WarehouseID, invItem.CompanyID);
+                            if (!allocationMap.TryGetValue(dKey, out var dAlloc)) continue;
+                            if (shortestDistances == null ||
+                                !shortestDistances.TryGetValue($"{sourceWh.WarehouseID}->{dest.WarehouseID}", out double d) ||
+                                !double.IsFinite(d)) continue;
+                            var dW = wU[dest.WarehouseID];
+                            var rW = reservedWh[dest.WarehouseID];
+                            var dC = cU[dKey];
+                            var rC = reservedComp[dKey];
+                            if (dC.W + rC.W + p.Weight <= dAlloc.WeightAllocation &&
+                                dC.V + rC.V + p.Volume <= dAlloc.VolumeAllocation &&
+                                dW.W + rW.W + p.Weight <= dest.MaxWeight &&
+                                dW.V + rW.V + p.Volume <= dest.MaxVolume)
+                            {
+                                minD = Math.Min(minD, d);
+                            }
+                        }
+                        return minD;
+                    }
+
                     var movableItems = workingInventory
-                     .Where(x => x.WarehouseID == sourceWh.WarehouseID &&
-                                 x.CompanyID == inc.CompanyID &&
-                                 x.Quantity > 0)
-                        .OrderByDescending(x => (long)productMap[x.ProductID].Weight + productMap[x.ProductID].Volume)
+                        .Where(x => x.WarehouseID == sourceWh.WarehouseID &&
+                                    x.Quantity > 0 &&
+                                    (!needSameCompanyOnly || x.CompanyID == inc.CompanyID))
+                        .Select(x => (Item: x, MinDist: MinLegalDestDist(x)))
+                        .Where(x => double.IsFinite(x.MinDist))
+                        .OrderByDescending(x => x.Item.CompanyID == inc.CompanyID ? 1 : 0)
+                        .ThenBy(x => x.MinDist)
+                        .ThenByDescending(x =>
+                        {
+                            var p = productMap[x.Item.ProductID];
+                            long coversW = Math.Min((long)p.Weight * x.Item.Quantity, deficitW);
+                            long coversV = Math.Min((long)p.Volume * x.Item.Quantity, deficitV);
+                            bool clearsSingle = (deficitW == 0 || p.Weight >= deficitW) && (deficitV == 0 || p.Volume >= deficitV);
+                            return (clearsSingle ? 1_000_000_000L : 0L) + coversW + coversV * 100L;
+                        })
+                        .Select(x => x.Item)
                         .ToList();
+
+                    bool sourceSucceeded = false;
+                    double sourceRelocCost = 0;
 
                     foreach (var item in movableItems)
                     {
                         var prod = productMap[item.ProductID];
                         if (prod.Weight <= 0 && prod.Volume <= 0) continue;
 
-                        var (curDestW, curDestC) = ComputeRelocationUsage(workingInventory);
+                        long curCompNeedW = Math.Max(0, (cU[sourceKey].W + reservedComp[sourceKey].W + inc.Weight) - sourceAlloc.WeightAllocation);
+                        long curCompNeedV = Math.Max(0, (cU[sourceKey].V + reservedComp[sourceKey].V + inc.Volume) - sourceAlloc.VolumeAllocation);
+                        long curWhNeedW = Math.Max(0, (wU[sourceWh.WarehouseID].W + reservedWh[sourceWh.WarehouseID].W + inc.Weight) - sourceWh.MaxWeight);
+                        long curWhNeedV = Math.Max(0, (wU[sourceWh.WarehouseID].V + reservedWh[sourceWh.WarehouseID].V + inc.Volume) - sourceWh.MaxVolume);
+
+                        // Only move another company's item if physical warehouse capacity is still exceeded;
+                        // if only company quota is exceeded, moving another company won't free inc's company quota.
+                        if (item.CompanyID != inc.CompanyID && curWhNeedW == 0 && curWhNeedV == 0)
+                            continue;
+
+                        var (curDestW, curDestC) = ComputeAllUsage(workingInventory);
 
                         var possibleDestinations = relocationWarehouses
                             .Where(dest => dest.WarehouseID != sourceWh.WarehouseID)
                             .Select(dest =>
                             {
-                                var destKey = (dest.WarehouseID, inc.CompanyID);
+                                var destKey = (dest.WarehouseID, item.CompanyID);
                                 if (!allocationMap.TryGetValue(destKey, out var destAlloc))
                                     return (Warehouse: dest, Fits: false, Headroom: -1L);
 
@@ -364,10 +474,10 @@ namespace LogiRoute.Algorithms
 
                         var possibleIds = possibleDestinations.Select(x => x.Warehouse.WarehouseID).ToList();
 
-                        long needW = Math.Max(0, (cU[sourceKey].W + reservedComp[sourceKey].W + inc.Weight) - sourceAlloc.WeightAllocation);
-                        long needV = Math.Max(0, (cU[sourceKey].V + reservedComp[sourceKey].V + inc.Volume) - sourceAlloc.VolumeAllocation);
-                        long whNeedW = Math.Max(0, (wU[sourceWh.WarehouseID].W + reservedWh[sourceWh.WarehouseID].W + inc.Weight) - sourceWh.MaxWeight);
-                        long whNeedV = Math.Max(0, (wU[sourceWh.WarehouseID].V + reservedWh[sourceWh.WarehouseID].V + inc.Volume) - sourceWh.MaxVolume);
+                        long needW = item.CompanyID == inc.CompanyID ? curCompNeedW : 0;
+                        long needV = item.CompanyID == inc.CompanyID ? curCompNeedV : 0;
+                        long whNeedW = curWhNeedW;
+                        long whNeedV = curWhNeedV;
 
                         long reqQty = 1;
                         if (prod.Weight > 0) reqQty = Math.Max(reqQty, (Math.Max(needW, whNeedW) + prod.Weight - 1) / prod.Weight);
@@ -376,7 +486,7 @@ namespace LogiRoute.Algorithms
 
                         var chosen = possibleDestinations.FirstOrDefault(destination =>
                         {
-                            var destinationKey = (destination.Warehouse.WarehouseID, inc.CompanyID);
+                            var destinationKey = (destination.Warehouse.WarehouseID, item.CompanyID);
                             var destinationAllocation = allocationMap[destinationKey];
                             var destinationWarehouseUsage = curDestW[destination.Warehouse.WarehouseID];
                             var destinationCompanyUsage = curDestC[destinationKey];
@@ -399,7 +509,7 @@ namespace LogiRoute.Algorithms
                         });
                         if (chosen.Warehouse == null) continue;
 
-                        var destKeyChosen = (chosen.Warehouse.WarehouseID, inc.CompanyID);
+                        var destKeyChosen = (chosen.Warehouse.WarehouseID, item.CompanyID);
                         var destAllocChosen = allocationMap[destKeyChosen];
                         var destWUsed = curDestW[chosen.Warehouse.WarehouseID];
                         var destWRes = reservedWh[chosen.Warehouse.WarehouseID];
@@ -419,12 +529,16 @@ namespace LogiRoute.Algorithms
                         long moveWeight = (long)prod.Weight * qtyToMove;
                         long moveVolume = (long)prod.Volume * qtyToMove;
 
+                        // Best-fit container: pick the truck with the tightest remaining capacity that still fits this relocation
                         var assignedTruck = optimizationResult.Trucks
-                            .OrderBy(t => t.TruckID)
-                            .FirstOrDefault(t =>
+                            .Where(t =>
                                 truckRemaining.TryGetValue(t.TruckID, out var rem) &&
                                 rem.Weight >= moveWeight &&
-                                rem.Volume >= moveVolume);
+                                rem.Volume >= moveVolume)
+                            .OrderBy(t => truckRemaining[t.TruckID].Volume - moveVolume)
+                            .ThenBy(t => truckRemaining[t.TruckID].Weight - moveWeight)
+                            .ThenBy(t => t.TruckID)
+                            .FirstOrDefault();
 
                         if (assignedTruck == null) continue;
 
@@ -435,7 +549,7 @@ namespace LogiRoute.Algorithms
                         var destItem = workingInventory.FirstOrDefault(x =>
                             x.WarehouseID == chosen.Warehouse.WarehouseID &&
                             x.ProductID == item.ProductID &&
-                            x.CompanyID == inc.CompanyID);
+                            x.CompanyID == item.CompanyID);
 
                         if (destItem == null)
                         {
@@ -443,7 +557,7 @@ namespace LogiRoute.Algorithms
                             {
                                 WarehouseID = chosen.Warehouse.WarehouseID,
                                 ProductID = item.ProductID,
-                                CompanyID = inc.CompanyID,
+                                CompanyID = item.CompanyID,
                                 Quantity = qtyToMove
                             });
                         }
@@ -452,11 +566,14 @@ namespace LogiRoute.Algorithms
                             destItem.Quantity += qtyToMove;
                         }
 
+                        double legDist = shortestDistances![$"{sourceWh.WarehouseID}->{chosen.Warehouse.WarehouseID}"];
+                        sourceRelocCost += legDist;
+
                         relocations.Add(new RelocationDetail
                         {
                             ProductID = prod.ProductID,
                             ProductName = prod.ProductName,
-                            CompanyID = inc.CompanyID,
+                            CompanyID = item.CompanyID,
                             Weight = prod.Weight,
                             Volume = prod.Volume,
                             Value = prod.Value,
@@ -467,11 +584,11 @@ namespace LogiRoute.Algorithms
                             DestinationWarehouseName = chosen.Warehouse.WarehouseName,
                             PossibleDestinationWarehouseIDs = possibleIds,
                             TruckID = assignedTruck.TruckID,
-                            ShortestPathCost = 0,
+                            ShortestPathCost = Math.Round(legDist, 2),
                             PathWarehouseIDs = new List<int> { sourceWh.WarehouseID, chosen.Warehouse.WarehouseID }
                         });
 
-                        var updatedUsage = ComputeUsage(workingInventory);
+                        var updatedUsage = ComputeAllUsage(workingInventory);
                         wU = updatedUsage.whUsage;
                         cU = updatedUsage.compUsage;
 
@@ -480,34 +597,73 @@ namespace LogiRoute.Algorithms
                             wU[sourceWh.WarehouseID].W + reservedWh[sourceWh.WarehouseID].W + inc.Weight <= sourceWh.MaxWeight &&
                             wU[sourceWh.WarehouseID].V + reservedWh[sourceWh.WarehouseID].V + inc.Volume <= sourceWh.MaxVolume)
                         {
-                            reservedWh[sourceWh.WarehouseID] = (reservedWh[sourceWh.WarehouseID].W + inc.Weight, reservedWh[sourceWh.WarehouseID].V + inc.Volume);
-                            reservedComp[sourceKey] = (reservedComp[sourceKey].W + inc.Weight, reservedComp[sourceKey].V + inc.Volume);
-                            freedSpace = true;
+                            sourceSucceeded = true;
                             break;
                         }
                     }
 
-                    if (freedSpace) break;
+                    if (sourceSucceeded && sourceRelocCost < bestRelocCost)
+                    {
+                        bestRelocCost = sourceRelocCost;
+                        bestSourceWh = sourceWh;
+                        bestInv = workingInventory.Select(x => new WarehouseInventory
+                        {
+                            WarehouseID = x.WarehouseID,
+                            ProductID = x.ProductID,
+                            CompanyID = x.CompanyID,
+                            Quantity = x.Quantity
+                        }).ToList();
+                        bestTrucks = new Dictionary<int, (long Weight, long Volume)>(truckRemaining);
+                        bestAddedRelocs = relocations.Skip(masterRelocCount).ToList();
+                    }
                 }
 
-                // 3) If strict company quota wasn't available in the selected warehouses, reserve physical warehouse capacity
-                if (!freedSpace)
+                // Restore master state and commit only the lowest-cost winning sourceWh plan (if any)
+                workingInventory = masterInvSnapshot;
+                truckRemaining = masterTruckSnapshot;
+                if (relocations.Count > masterRelocCount)
+                    relocations.RemoveRange(masterRelocCount, relocations.Count - masterRelocCount);
+
+                if (bestSourceWh != null && bestInv != null && bestTrucks != null && bestAddedRelocs != null)
                 {
-                    continue;
+                    workingInventory = bestInv;
+                    truckRemaining = bestTrucks;
+                    relocations.AddRange(bestAddedRelocs);
+                    var winKey = (bestSourceWh.WarehouseID, inc.CompanyID);
+                    reservedWh[bestSourceWh.WarehouseID] = (reservedWh[bestSourceWh.WarehouseID].W + inc.Weight, reservedWh[bestSourceWh.WarehouseID].V + inc.Volume);
+                    reservedComp[winKey] = (reservedComp[winKey].W + inc.Weight, reservedComp[winKey].V + inc.Volume);
+                    return bestSourceWh;
                 }
+
+                return null;
             }
 
+            foreach (var inc in incomingList)
+            {
+                // Loaded products must go into selected warehouses only; relocate existing stock out of selected warehouses if needed
+                TryReserveOrRelocate(inc, warehouses, orderByDistanceFromSelected: false);
+            }
+
+            // Strictly allocate loaded incoming products only to the user's selected warehouses
+            var dpWarehouses = warehouses.ToList();
+            var dpWarehouseMap = dpWarehouses.ToDictionary(w => w.WarehouseID);
+            var dpWarehouseDistMap = dpWarehouses.ToDictionary(w => w.WarehouseID, w => GetMinDistanceFromSelected(w.WarehouseID));
+            var incomingCompanyIds = incomingList.Select(x => x.CompanyID).Distinct().ToHashSet();
+            var dpCompanyAllocations = companyAllocations
+                .Where(a => dpWarehouseMap.ContainsKey(a.WarehouseID) && incomingCompanyIds.Contains(a.CompanyID))
+                .ToList();
+
             // Bottom-Up Sparse Multi-Dimensional DP over incoming products
-            // Strictly enforces physical warehouse limits (MaxWeight, MaxVolume) and strongly prioritizes dedicated Company Quotas!
+            // Strictly enforces physical warehouse limits (MaxWeight, MaxVolume) and Company Quotas!
             var wIndexMap = new Dictionary<int, int>();
-            for (int i = 0; i < warehouses.Count; i++) wIndexMap[warehouses[i].WarehouseID] = i;
+            for (int i = 0; i < dpWarehouses.Count; i++) wIndexMap[dpWarehouses[i].WarehouseID] = i;
 
             var cIndexMap = new Dictionary<(int, int), int>();
-            for (int i = 0; i < companyAllocations.Count; i++)
-                cIndexMap[(companyAllocations[i].WarehouseID, companyAllocations[i].CompanyID)] = i;
+            for (int i = 0; i < dpCompanyAllocations.Count; i++)
+                cIndexMap[(dpCompanyAllocations[i].WarehouseID, dpCompanyAllocations[i].CompanyID)] = i;
 
-            var (initWMap, initCMap) = ComputeUsage(workingInventory);
-            var overCapacityWarehouse = warehouses.FirstOrDefault(warehouse =>
+            var (initWMap, initCMap) = ComputeAllUsage(workingInventory);
+            var overCapacityWarehouse = dpWarehouses.FirstOrDefault(warehouse =>
                 initWMap[warehouse.WarehouseID].W > warehouse.MaxWeight ||
                 initWMap[warehouse.WarehouseID].V > warehouse.MaxVolume);
             if (overCapacityWarehouse != null)
@@ -517,21 +673,21 @@ namespace LogiRoute.Algorithms
                     $"Existing inventory at warehouse {overCapacityWarehouse.WarehouseID} exceeds its physical weight or volume capacity after legal relocation planning.");
             }
 
-            long[] initWhArr = new long[warehouses.Count * 2];
+            long[] initWhArr = new long[dpWarehouses.Count * 2];
             long initTotalW = 0, initTotalV = 0;
-            for (int i = 0; i < warehouses.Count; i++)
+            for (int i = 0; i < dpWarehouses.Count; i++)
             {
-                var u = initWMap[warehouses[i].WarehouseID];
+                var u = initWMap[dpWarehouses[i].WarehouseID];
                 initWhArr[i * 2] = u.W;
                 initWhArr[i * 2 + 1] = u.V;
                 initTotalW += u.W;
                 initTotalV += u.V;
             }
 
-            long[] initCompArr = new long[companyAllocations.Count * 2];
-            for (int i = 0; i < companyAllocations.Count; i++)
+            long[] initCompArr = new long[dpCompanyAllocations.Count * 2];
+            for (int i = 0; i < dpCompanyAllocations.Count; i++)
             {
-                var a = companyAllocations[i];
+                var a = dpCompanyAllocations[i];
                 var u = initCMap[(a.WarehouseID, a.CompanyID)];
                 initCompArr[i * 2] = u.W;
                 initCompArr[i * 2 + 1] = u.V;
@@ -543,6 +699,8 @@ namespace LogiRoute.Algorithms
                 CompanyUsage = initCompArr,
                 Assignments = Array.Empty<int>(),
                 AllocatedCount = 0,
+                SelectedWarehouseCount = 0,
+                FallbackDistance = 0,
                 StrictQuotaCount = 0,
                 TotalWeight = initTotalW,
                 TotalVolume = initTotalV
@@ -552,8 +710,8 @@ namespace LogiRoute.Algorithms
             {
                 [CreateStateKey(initialState)] = initialState
             };
-            long totalWhWeightCap = warehouses.Sum(x => (long)x.MaxWeight);
-            long totalWhVolumeCap = warehouses.Sum(x => (long)x.MaxVolume);
+            long totalWhWeightCap = dpWarehouses.Sum(x => (long)x.MaxWeight);
+            long totalWhVolumeCap = dpWarehouses.Sum(x => (long)x.MaxVolume);
 
             long generatedTransitions = 0;
             int maxStatesInLayer = 1;
@@ -569,12 +727,12 @@ namespace LogiRoute.Algorithms
                 {
                     if (!prod.IsMandatory)
                     {
-                        var skipState = CreateNextState(state, -1, prod.Weight, prod.Volume, false, false);
+                        var skipState = CreateNextState(state, -1, prod.Weight, prod.Volume, false, false, false, 0);
                         AddState(nextLayer, skipState);
                         generatedTransitions++;
                     }
 
-                    foreach (var wh in warehouses)
+                    foreach (var wh in dpWarehouses)
                     {
                         int wIdx = wIndexMap[wh.WarehouseID];
                         long newWW = state.WarehouseUsage[wIdx * 2] + prod.Weight;
@@ -593,7 +751,9 @@ namespace LogiRoute.Algorithms
                         if (newCW > alloc.WeightAllocation || newCV > alloc.VolumeAllocation)
                             continue;
 
-                        var allocState = CreateNextState(state, wh.WarehouseID, prod.Weight, prod.Volume, true, true);
+                        bool isSelected = selectedWarehouseIds.Contains(wh.WarehouseID);
+                        double fallbackDist = isSelected ? 0 : dpWarehouseDistMap[wh.WarehouseID];
+                        var allocState = CreateNextState(state, wh.WarehouseID, prod.Weight, prod.Volume, true, true, isSelected, fallbackDist);
                         allocState.WarehouseUsage[wIdx * 2] = newWW;
                         allocState.WarehouseUsage[wIdx * 2 + 1] = newWV;
                         allocState.CompanyUsage[cIdx * 2] = newCW;
@@ -605,25 +765,35 @@ namespace LogiRoute.Algorithms
 
                 if (nextLayer.Count == 0)
                 {
-                    string reason = warehouses.Any(w => allocationMap.ContainsKey((w.WarehouseID, prod.CompanyID)))
-                        ? "Company allocation or remaining warehouse capacity is insufficient; legal relocation may be blocked by remaining truck capacity."
-                        : $"No WarehouseCompanyAllocation exists for company {prod.CompanyID} in the selected warehouses.";
+                    bool anySelectedQuota = warehouses.Any(w => allocationMap.ContainsKey((w.WarehouseID, prod.CompanyID)));
+                    var validWhNames = relocationWarehouses
+                        .Where(w => allocationMap.ContainsKey((w.WarehouseID, prod.CompanyID)))
+                        .Select(w => $"{w.WarehouseName} (#{w.WarehouseID})")
+                        .ToList();
+                    string validText = validWhNames.Count > 0
+                        ? $" Warehouses with allocation for company {prod.CompanyID}: {string.Join(", ", validWhNames)}."
+                        : string.Empty;
+                    string reason = !anySelectedQuota
+                        ? $"No WarehouseCompanyAllocation exists for company {prod.CompanyID} in the selected warehouse(s), so existing-stock relocation cannot make it legal for this warehouse (DB constraint).{validText}"
+                        : "Selected warehouse(s) lack sufficient company quota or remaining capacity for this loaded product even after legal existing-stock relocation (or trucks lack remaining capacity to relocate existing stock).";
                     return Fail(
                         "NoFeasibleAllocation",
-                        $"Product {prod.ProductName} (#{prod.ProductID}) cannot be allocated. {reason}",
+                        $"Product {prod.ProductName} (#{prod.ProductID}) cannot be placed in the selected warehouse(s). {reason}",
                         new List<int> { prod.ProductID },
                         new Dictionary<int, string> { [prod.ProductID] = reason }
                     );
                 }
 
                 maxStatesInLayer = Math.Max(maxStatesInLayer, nextLayer.Count);
-                long whBeam = warehouses.Count >= 4 ? 12000L : 30000L;
+                long whBeam = dpWarehouses.Count >= 4 ? 12000L : 30000L;
                 long stateLimit = Math.Min(maxStatesPerLayer, whBeam);
                 if (nextLayer.Count > stateLimit)
                 {
                     wasPruned = true;
                     currentLayer = nextLayer.Values
                         .OrderByDescending(s => s.AllocatedCount)
+                        .ThenByDescending(s => s.SelectedWarehouseCount)
+                        .ThenBy(s => s.FallbackDistance)
                         .ThenByDescending(s => StateBalancedUtilization(s, totalWhWeightCap, totalWhVolumeCap))
                         .ThenByDescending(s => StateCombinedUtilization(s, totalWhWeightCap, totalWhVolumeCap))
                         .ThenBy(s => string.Join(",", s.Assignments))
@@ -667,7 +837,16 @@ namespace LogiRoute.Algorithms
                 else
                 {
                     productWarehouseMap[inc.ProductID] = whId;
-                    var wh = warehouseMap[whId];
+                    var wh = dpWarehouseMap[whId];
+                    bool isFallback = !selectedWarehouseIds.Contains(whId);
+                    Warehouse? redirectedFrom = null;
+                    if (isFallback)
+                    {
+                        redirectedFrom = warehouses
+                            .OrderBy(sw => shortestDistances != null && shortestDistances.TryGetValue($"{sw.WarehouseID}->{whId}", out double d) && double.IsFinite(d) ? d : double.PositiveInfinity)
+                            .ThenBy(sw => sw.WarehouseID)
+                            .FirstOrDefault();
+                    }
                     warehouseAllocations.Add(new ProductWarehouseAssignment
                     {
                         ProductID = inc.ProductID,
@@ -679,7 +858,10 @@ namespace LogiRoute.Algorithms
                         Weight = inc.Weight,
                         Volume = inc.Volume,
                         Value = inc.Value,
-                        IsMandatory = inc.IsMandatory
+                        IsMandatory = inc.IsMandatory,
+                        IsFallbackRelocation = isFallback,
+                        RedirectedFromWarehouseID = redirectedFrom?.WarehouseID,
+                        RedirectedFromWarehouseName = redirectedFrom?.WarehouseName ?? string.Empty
                     });
 
                     if (!truckWarehouses[inc.TruckID].Contains(whId))
@@ -693,10 +875,10 @@ namespace LogiRoute.Algorithms
                 foreach (int productId in unallocatedIds)
                 {
                     var product = incomingList.First(x => x.ProductID == productId);
-                    bool hasQuota = warehouses.Any(w => allocationMap.ContainsKey((w.WarehouseID, product.CompanyID)));
-                    reasons[productId] = hasQuota
-                        ? "Company quota or remaining warehouse capacity is insufficient; legal inventory relocation may also be limited by truck capacity."
-                        : $"No WarehouseCompanyAllocation exists for company {product.CompanyID} in the selected warehouses.";
+                    bool anySelectedQuota = warehouses.Any(w => allocationMap.ContainsKey((w.WarehouseID, product.CompanyID)));
+                    reasons[productId] = !anySelectedQuota
+                        ? $"No WarehouseCompanyAllocation exists for company {product.CompanyID} in the selected warehouse(s). Loaded products are strictly allocated to selected warehouses only."
+                        : "Company quota or remaining capacity in the selected warehouse(s) is insufficient even after relocating existing stock (or remaining truck capacity cannot carry existing stock to relocate).";
                 }
 
                 string message = $"Warehouse allocation is impossible for {unallocatedIds.Count} selected product(s); partial allocation was discarded. " +
@@ -720,13 +902,32 @@ namespace LogiRoute.Algorithms
                 .GroupBy(r => r.TruckID)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
+            var usedFallbackWarehouseIds = warehouseAllocations
+                .Select(a => a.WarehouseID)
+                .Where(id => !selectedWarehouseIds.Contains(id))
+                .ToHashSet();
+
+            var reportedWarehouses = dpWarehouses
+                .Where(w => selectedWarehouseIds.Contains(w.WarehouseID) || usedFallbackWarehouseIds.Contains(w.WarehouseID))
+                .ToList();
+
             var warehouseCapacities = new List<WarehouseCapacityBreakdown>();
-            for (int i = 0; i < warehouses.Count; i++)
+            long reportedWeightCap = 0;
+            long reportedVolumeCap = 0;
+            long reportedAfterWeight = 0;
+            long reportedAfterVolume = 0;
+
+            foreach (var wh in reportedWarehouses)
             {
-                var wh = warehouses[i];
+                int i = wIndexMap[wh.WarehouseID];
                 var before = beforeWhUsage[wh.WarehouseID];
                 long afterW = bestState.WarehouseUsage[i * 2];
                 long afterV = bestState.WarehouseUsage[i * 2 + 1];
+
+                reportedWeightCap += wh.MaxWeight;
+                reportedVolumeCap += wh.MaxVolume;
+                reportedAfterWeight += afterW;
+                reportedAfterVolume += afterV;
 
                 decimal wUtilWh = wh.MaxWeight == 0 ? 0 : Math.Round((decimal)afterW / wh.MaxWeight * 100, 2);
                 decimal vUtilWh = wh.MaxVolume == 0 ? 0 : Math.Round((decimal)afterV / wh.MaxVolume * 100, 2);
@@ -751,14 +952,17 @@ namespace LogiRoute.Algorithms
                 });
             }
 
-            decimal weightUtil = totalWhWeightCap == 0 ? 0 : Math.Round((decimal)bestState.TotalWeight / totalWhWeightCap * 100, 2);
-            decimal volumeUtil = totalWhVolumeCap == 0 ? 0 : Math.Round((decimal)bestState.TotalVolume / totalWhVolumeCap * 100, 2);
+            decimal weightUtil = reportedWeightCap == 0 ? 0 : Math.Round((decimal)reportedAfterWeight / reportedWeightCap * 100, 2);
+            decimal volumeUtil = reportedVolumeCap == 0 ? 0 : Math.Round((decimal)reportedAfterVolume / reportedVolumeCap * 100, 2);
             decimal balancedUtil = Math.Round(Math.Min(weightUtil, volumeUtil), 2);
 
+            int fallbackAssignedCount = warehouseAllocations.Count(a => !selectedWarehouseIds.Contains(a.WarehouseID));
             string status = wasPruned ? "NearOptimal" : "Optimal";
-            string msg = wasPruned
-                ? $"All {productWarehouseMap.Count} incoming products were allocated within capacity after bounded state pruning."
-                : $"All {productWarehouseMap.Count} incoming products allocated within company and warehouse capacity limits.";
+            string msg = fallbackAssignedCount > 0
+                ? $"All {productWarehouseMap.Count} incoming products allocated ({productWarehouseMap.Count - fallbackAssignedCount} in selected warehouses, {fallbackAssignedCount} relocated to eligible other warehouses within company and capacity limits)."
+                : wasPruned
+                    ? $"All {productWarehouseMap.Count} incoming products were allocated within capacity after bounded state pruning."
+                    : $"All {productWarehouseMap.Count} incoming products allocated within company and warehouse capacity limits.";
 
             stopwatch.Stop();
 
@@ -771,7 +975,7 @@ namespace LogiRoute.Algorithms
                 ExecutionMilliseconds = stopwatch.ElapsedMilliseconds,
                 ProcessedProducts = processedProducts,
                 TotalIncomingProducts = incomingList.Count,
-                TotalWarehouses = warehouses.Count,
+                TotalWarehouses = reportedWarehouses.Count,
                 TotalCompanies = incomingList.Select(x => x.CompanyID).Distinct().Count(),
                 AllocatedCount = productWarehouseMap.Count,
                 UnallocatedCount = unallocatedIds.Count,
@@ -806,7 +1010,15 @@ namespace LogiRoute.Algorithms
             );
         }
 
-        private static DPState CreateNextState(DPState previous, int warehouseID, int weight, int volume, bool allocated, bool strictQuota)
+        private static DPState CreateNextState(
+            DPState previous,
+            int warehouseID,
+            int weight,
+            int volume,
+            bool allocated,
+            bool strictQuota,
+            bool isSelectedWarehouse,
+            double fallbackDistance)
         {
             var assignments = new int[previous.Assignments.Length + 1];
             Array.Copy(previous.Assignments, assignments, previous.Assignments.Length);
@@ -818,6 +1030,8 @@ namespace LogiRoute.Algorithms
                 CompanyUsage = (long[])previous.CompanyUsage.Clone(),
                 Assignments = assignments,
                 AllocatedCount = previous.AllocatedCount + (allocated ? 1 : 0),
+                SelectedWarehouseCount = previous.SelectedWarehouseCount + (allocated && isSelectedWarehouse ? 1 : 0),
+                FallbackDistance = previous.FallbackDistance + (allocated && !isSelectedWarehouse ? fallbackDistance : 0),
                 StrictQuotaCount = previous.StrictQuotaCount + (strictQuota ? 1 : 0),
                 TotalWeight = previous.TotalWeight + (allocated ? weight : 0),
                 TotalVolume = previous.TotalVolume + (allocated ? volume : 0)
@@ -833,7 +1047,9 @@ namespace LogiRoute.Algorithms
                 return;
             }
             if (state.AllocatedCount > existing.AllocatedCount ||
-                (state.AllocatedCount == existing.AllocatedCount && CompareAssignments(state.Assignments, existing.Assignments) < 0))
+                (state.AllocatedCount == existing.AllocatedCount && state.SelectedWarehouseCount > existing.SelectedWarehouseCount) ||
+                (state.AllocatedCount == existing.AllocatedCount && state.SelectedWarehouseCount == existing.SelectedWarehouseCount && state.FallbackDistance < existing.FallbackDistance) ||
+                (state.AllocatedCount == existing.AllocatedCount && state.SelectedWarehouseCount == existing.SelectedWarehouseCount && state.FallbackDistance == existing.FallbackDistance && CompareAssignments(state.Assignments, existing.Assignments) < 0))
             {
                 layer[key] = state;
             }
@@ -846,6 +1062,12 @@ namespace LogiRoute.Algorithms
         {
             if (candidate.AllocatedCount != current.AllocatedCount)
                 return candidate.AllocatedCount > current.AllocatedCount;
+
+            if (candidate.SelectedWarehouseCount != current.SelectedWarehouseCount)
+                return candidate.SelectedWarehouseCount > current.SelectedWarehouseCount;
+
+            if (candidate.FallbackDistance != current.FallbackDistance)
+                return candidate.FallbackDistance < current.FallbackDistance;
 
             decimal cW = totalWCap == 0 ? 0 : (decimal)candidate.TotalWeight / totalWCap;
             decimal cV = totalVCap == 0 ? 0 : (decimal)candidate.TotalVolume / totalVCap;

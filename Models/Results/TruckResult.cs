@@ -76,5 +76,10 @@ namespace LogiRoute.Models
         public int Volume { get; set; }
         public decimal Value { get; set; }
         public bool IsMandatory { get; set; }
+        public bool IsFallbackRelocation { get; set; }
+        public int? RedirectedFromWarehouseID { get; set; }
+        public string RedirectedFromWarehouseName { get; set; } = string.Empty;
+        public List<int> FallbackPathWarehouseIDs { get; set; } = new();
+        public double FallbackDistanceKM { get; set; }
     }
 }

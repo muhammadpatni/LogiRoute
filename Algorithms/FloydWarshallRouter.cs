@@ -186,6 +186,22 @@ namespace LogiRoute.Algorithms
 
             var activeNodeIds = new HashSet<int>((result.Warehouses ?? new List<Warehouse>()).Select(w => w.WarehouseID));
 
+            // Populate fallback shortest path details on redirected incoming allocations
+            foreach (var alloc in result.WarehouseAllocations ?? new List<ProductWarehouseAssignment>())
+            {
+                if (!alloc.IsFallbackRelocation || !alloc.RedirectedFromWarehouseID.HasValue) continue;
+                int fromWh = alloc.RedirectedFromWarehouseID.Value;
+                double distFallback = graph.GetDistance(fromWh, alloc.WarehouseID);
+                var pathFallback = graph.GetPath(fromWh, alloc.WarehouseID);
+                if (double.IsFinite(distFallback) && pathFallback.Count > 0)
+                {
+                    alloc.FallbackDistanceKM = Math.Round(distFallback, 2);
+                    alloc.FallbackPathWarehouseIDs = pathFallback;
+                    alloc.RedirectedFromWarehouseName = NameOf(fromWh);
+                    foreach (int nodeId in pathFallback) activeNodeIds.Add(nodeId);
+                }
+            }
+
             // Build shortest route & leg-by-leg breakdown for every truck/container
             foreach (var truck in result.Trucks ?? new List<TruckResult>())
             {

@@ -213,20 +213,7 @@ namespace LogiRoute.Algorithms
                     .Distinct()
                     .ToList();
 
-                var orderedTargets = new List<(int WarehouseId, string Action)>();
-
-                if (deliveryStops.Count > 0)
-                {
-                    var tourDeliveries = graph.OrderStopsNearestNeighbor(deliveryStops);
-                    foreach (int stopId in tourDeliveries)
-                        orderedTargets.Add((stopId, "Delivery"));
-                }
-
-                foreach (var rel in truck.TruckRelocations)
-                {
-                    orderedTargets.Add((rel.SourceWarehouseID, "RelocationPickup"));
-                    orderedTargets.Add((rel.DestinationWarehouseID, "RelocationDropoff"));
-                }
+                var orderedTargets = graph.OrderTruckStopsPrecedenceAware(deliveryStops, truck.TruckRelocations);
 
                 var compactTargets = new List<(int WarehouseId, string Action)>();
                 foreach (var stop in orderedTargets)
@@ -418,6 +405,190 @@ namespace LogiRoute.Algorithms
                 }
 
                 return ordered;
+            }
+
+            public List<(int WarehouseId, string Action)> OrderTruckStopsPrecedenceAware(
+                List<int> deliveryStops,
+                List<RelocationDetail> relocations)
+            {
+                if (relocations.Count == 0)
+                {
+                    return OrderStopsNearestNeighbor(deliveryStops)
+                        .Select(id => (id, "Delivery"))
+                        .ToList();
+                }
+
+                var deliverySet = new HashSet<int>(deliveryStops);
+                int relocCount = relocations.Count;
+
+                // Exact branch-and-bound for compact stop sets, nearest-neighbor fallback for large sets
+                int distinctCount = deliverySet
+                    .Concat(relocations.Select(r => r.SourceWarehouseID))
+                    .Concat(relocations.Select(r => r.DestinationWarehouseID))
+                    .Distinct()
+                    .Count();
+
+                if (distinctCount > 10 || relocCount > 10)
+                {
+                    return OrderTruckStopsGreedy(deliverySet, relocations);
+                }
+
+                List<(int WarehouseId, string Action)>? bestTour = null;
+                double bestDist = double.PositiveInfinity;
+                int visitedNodes = 0;
+                const int maxSearchNodes = 10000;
+
+                var currentTour = new List<(int WarehouseId, string Action)>();
+                var remainingDeliveries = new HashSet<int>(deliverySet);
+                var pickedRelocs = new bool[relocCount];
+                var droppedRelocs = new bool[relocCount];
+                int remainingTasks = remainingDeliveries.Count + relocCount * 2;
+
+                void Search(int currentWh, double currentDist)
+                {
+                    if (visitedNodes >= maxSearchNodes || currentDist >= bestDist)
+                        return;
+                    visitedNodes++;
+
+                    if (remainingTasks == 0)
+                    {
+                        bestDist = currentDist;
+                        bestTour = new List<(int WarehouseId, string Action)>(currentTour);
+                        return;
+                    }
+
+                    // Candidate next warehouses: any remaining delivery, unpicked reloc source, or picked-but-undropped reloc dest
+                    var candidates = new SortedSet<int>(remainingDeliveries);
+                    for (int k = 0; k < relocCount; k++)
+                    {
+                        if (!pickedRelocs[k]) candidates.Add(relocations[k].SourceWarehouseID);
+                        else if (!droppedRelocs[k]) candidates.Add(relocations[k].DestinationWarehouseID);
+                    }
+
+                    var orderedCandidates = currentWh < 0
+                        ? candidates.ToList()
+                        : candidates
+                            .Select(wh => (Wh: wh, Dist: GetDistance(currentWh, wh)))
+                            .Where(x => double.IsFinite(x.Dist))
+                            .OrderBy(x => x.Dist)
+                            .ThenBy(x => x.Wh)
+                            .Select(x => x.Wh)
+                            .ToList();
+
+                    foreach (int nextWh in orderedCandidates)
+                    {
+                        if (nextWh == currentWh) continue;
+                        double stepDist = currentWh < 0 ? 0d : GetDistance(currentWh, nextWh);
+                        if (currentDist + stepDist >= bestDist) continue;
+
+                        bool didDelivery = remainingDeliveries.Remove(nextWh);
+                        var droppedHere = new List<int>();
+                        var pickedHere = new List<int>();
+
+                        for (int k = 0; k < relocCount; k++)
+                        {
+                            if (pickedRelocs[k] && !droppedRelocs[k] && relocations[k].DestinationWarehouseID == nextWh)
+                            {
+                                droppedRelocs[k] = true;
+                                droppedHere.Add(k);
+                            }
+                        }
+
+                        for (int k = 0; k < relocCount; k++)
+                        {
+                            if (!pickedRelocs[k] && relocations[k].SourceWarehouseID == nextWh)
+                            {
+                                pickedRelocs[k] = true;
+                                pickedHere.Add(k);
+                            }
+                        }
+
+                        int completedNow = (didDelivery ? 1 : 0) + droppedHere.Count + pickedHere.Count;
+                        if (completedNow > 0)
+                        {
+                            var actions = new List<string>();
+                            if (didDelivery) actions.Add("Delivery");
+                            if (droppedHere.Count > 0) actions.Add("RelocationDropoff");
+                            if (pickedHere.Count > 0) actions.Add("RelocationPickup");
+
+                            currentTour.Add((nextWh, string.Join(" + ", actions)));
+                            remainingTasks -= completedNow;
+
+                            Search(nextWh, currentDist + stepDist);
+
+                            remainingTasks += completedNow;
+                            currentTour.RemoveAt(currentTour.Count - 1);
+                        }
+
+                        foreach (int k in pickedHere) pickedRelocs[k] = false;
+                        foreach (int k in droppedHere) droppedRelocs[k] = false;
+                        if (didDelivery) remainingDeliveries.Add(nextWh);
+                    }
+                }
+
+                Search(-1, 0d);
+
+                return bestTour ?? OrderTruckStopsGreedy(deliverySet, relocations);
+            }
+
+            private List<(int WarehouseId, string Action)> OrderTruckStopsGreedy(
+                HashSet<int> deliverySet,
+                List<RelocationDetail> relocations)
+            {
+                var result = new List<(int WarehouseId, string Action)>();
+                var remainingDeliveries = new HashSet<int>(deliverySet);
+                var pickedRelocs = new bool[relocations.Count];
+                var droppedRelocs = new bool[relocations.Count];
+                int currentWh = -1;
+
+                while (remainingDeliveries.Count > 0 || pickedRelocs.Any(p => !p) || droppedRelocs.Any(d => !d))
+                {
+                    var candidates = new SortedSet<int>(remainingDeliveries);
+                    for (int k = 0; k < relocations.Count; k++)
+                    {
+                        if (!pickedRelocs[k]) candidates.Add(relocations[k].SourceWarehouseID);
+                        else if (!droppedRelocs[k]) candidates.Add(relocations[k].DestinationWarehouseID);
+                    }
+
+                    candidates.Remove(currentWh);
+                    if (candidates.Count == 0) break;
+
+                    int nextWh = currentWh < 0
+                        ? candidates.First()
+                        : candidates.OrderBy(w => GetDistance(currentWh, w)).ThenBy(w => w).First();
+
+                    var actions = new List<string>();
+                    if (remainingDeliveries.Remove(nextWh)) actions.Add("Delivery");
+
+                    bool anyDropped = false;
+                    for (int k = 0; k < relocations.Count; k++)
+                    {
+                        if (pickedRelocs[k] && !droppedRelocs[k] && relocations[k].DestinationWarehouseID == nextWh)
+                        {
+                            droppedRelocs[k] = true;
+                            anyDropped = true;
+                        }
+                    }
+                    if (anyDropped) actions.Add("RelocationDropoff");
+
+                    bool anyPicked = false;
+                    for (int k = 0; k < relocations.Count; k++)
+                    {
+                        if (!pickedRelocs[k] && relocations[k].SourceWarehouseID == nextWh)
+                        {
+                            pickedRelocs[k] = true;
+                            anyPicked = true;
+                        }
+                    }
+                    if (anyPicked) actions.Add("RelocationPickup");
+
+                    if (actions.Count > 0)
+                        result.Add((nextWh, string.Join(" + ", actions)));
+
+                    currentWh = nextWh;
+                }
+
+                return result;
             }
         }
     }

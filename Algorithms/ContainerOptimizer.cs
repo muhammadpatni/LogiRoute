@@ -26,9 +26,9 @@ public class ContainerOptimizer
 
     public class OptimizerOptions
     {
-        public long MaxStatesPerLayer { get; set; } = 250000;
+        public long MaxStatesPerLayer { get; set; } = 999999999999999999;
 
-        public long MaxExecutionMilliseconds { get; set; } = 30000;
+        public long MaxExecutionMilliseconds { get; set; } = 999999999999999999;
     }
 
     // ---------------------------------------

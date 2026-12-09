@@ -82,9 +82,7 @@ namespace LogiRoute.Controllers
                 request.Trucks.Select(truck => truck.TruckID).Distinct().Count() != request.Trucks.Count ||
                 request.Warehouses.Select(warehouse => warehouse.WarehouseID).Distinct().Count() != request.Warehouses.Count)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "ProductID, TruckID and WarehouseID values must be unique." });
-            if (request.Options != null &&
-                (request.Options.MaxStatesPerLayer < 1 || request.Options.MaxStatesPerLayer > 250000 ||
-                 request.Options.MaxExecutionMilliseconds < 1 || request.Options.MaxExecutionMilliseconds > 60000))
+            if (request.Options != null && (request.Options.MaxStatesPerLayer < 1 || request.Options.MaxExecutionMilliseconds < 1))
                 return BadRequest(new { Success = false, Status = "InvalidOptions", Message = "Options must use MaxStatesPerLayer 1-250000 and MaxExecutionMilliseconds 1-60000." });
 
             var options = new ContainerOptimizer.OptimizerOptions

@@ -10,7 +10,7 @@ namespace LogiRoute.Models
 
     public class OptimizationOptionsRequest
     {
-        public long MaxStatesPerLayer { get; set; } = 120000;
-        public long MaxExecutionMilliseconds { get; set; } = 60000;
+        public long MaxStatesPerLayer { get; set; } = 999999999999999999;
+        public long MaxExecutionMilliseconds { get; set; } = 999999999999999999;
     }
 }

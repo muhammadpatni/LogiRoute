@@ -58,7 +58,7 @@ namespace LogiRoute.Controllers
             }
         }
 
-        // ==========================================
+        // ==========================================  [{},{},null] 
         // ENDPOINT 1: CONTAINER OPTIMIZATION (DP)
         // ==========================================
         [HttpPost("Optimize")]
@@ -66,10 +66,8 @@ namespace LogiRoute.Controllers
         {
             if (request == null)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "Request body is required." });
-            if (request.Products == null || request.Products.Count == 0 || request.Trucks == null || request.Trucks.Count == 0)
-                return BadRequest(new { Success = false, Status = "InvalidInput", Message = "At least one product and one truck are required." });
-            if (request.Warehouses == null || request.Warehouses.Count == 0)
-                return BadRequest(new { Success = false, Status = "InvalidInput", Message = "At least one selected warehouse is required." });
+            if (request.Products == null || request.Products.Count == 0 || request.Trucks == null || request.Trucks.Count == 0 ||request.Warehouses == null || request.Warehouses.Count == 0)
+                return BadRequest(new { Success = false, Status = "InvalidInput", Message = "At least one product and one truck and one warehouse are required." });
             if (request.Products.Any(product => product == null) || request.Trucks.Any(truck => truck == null) || request.Warehouses.Any(warehouse => warehouse == null))
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "Products, trucks and warehouses cannot contain null entries." });
             if (request.Products.Any(product => product.ProductID <= 0 || product.CompanyID <= 0 || product.Weight < 0 || product.Volume < 0 || product.Value < 0))
@@ -83,15 +81,10 @@ namespace LogiRoute.Controllers
                 request.Warehouses.Select(warehouse => warehouse.WarehouseID).Distinct().Count() != request.Warehouses.Count)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "ProductID, TruckID and WarehouseID values must be unique." });
             if (request.Options != null && (request.Options.MaxStatesPerLayer < 1 || request.Options.MaxExecutionMilliseconds < 1))
-                return BadRequest(new { Success = false, Status = "InvalidOptions", Message = "Options must use MaxStatesPerLayer 1-250000 and MaxExecutionMilliseconds 1-60000." });
+                return BadRequest(new { Success = false, Status = "InvalidOptions", Message = "MaxStatesPerLayer and MaxExecutionMilliseconds must be greater than zero." });
 
-            var options = new ContainerOptimizer.OptimizerOptions
-            {
-                MaxStatesPerLayer = request.Options?.MaxStatesPerLayer ?? 120000,
-                MaxExecutionMilliseconds = request.Options?.MaxExecutionMilliseconds ?? 60000
-            };
-
-            OptimizationResult result = new ContainerOptimizer().Optimize(request.Products, request.Trucks, options);
+            // Options not sent from frontend -> null -> optimizer uses OptimizationOptionsRequest defaults (no limit)
+            OptimizationResult result = new ContainerOptimizer().Optimize(request.Products, request.Trucks, request.Options);
             if (!result.Success)
                 return BadRequest(result);
 

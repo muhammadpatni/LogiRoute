@@ -21,6 +21,9 @@ namespace LogiRoute.Models
         public long GeneratedTransitions { get; set; }
         public int MaxStatesInLayer { get; set; }
         public int FinalStateCount { get; set; }
+        public string GrowthCalculation { get; set; } = string.Empty;
+        public string AlgorithmUsed { get; set; } = string.Empty;
+        public string ComplexityClass { get; set; } = string.Empty;
 
         public decimal WeightUtilizationPercent { get; set; }
         public decimal VolumeUtilizationPercent { get; set; }

@@ -8,9 +8,9 @@ namespace LogiRoute.Controllers
 {
     /// <summary>
     /// Complete 3-Tier Shipment Optimization:
-    /// 1. Container Optimization (DP) - Products ? Trucks
-    /// 2. Warehouse Optimization (DP) - Trucks ? Warehouses with Company Allocation & Relocation
-    /// 3. Travel Optimization (Floyd-Warshall) - Warehouses ? Routes with Minimum Cost
+    /// 1. Container Optimization (DP) - Products -> Trucks
+    /// 2. Warehouse Optimization (DP) - Trucks -> Warehouses with Company Allocation & Relocation
+    /// 3. Travel Optimization (Floyd-Warshall) - Warehouses -> Routes with Minimum Cost
     /// </summary>
     [ApiController]
     [Route("api/[controller]")]
@@ -45,22 +45,19 @@ namespace LogiRoute.Controllers
                 _logger.LogInformation("Starting 3-tier shipment optimization for {ProductCount} products and {TruckCount} trucks",
                     request.Products?.Count ?? 0, request.Trucks?.Count ?? 0);
 
+                // Options not sent from frontend -> model defaults (no limit)
+                OptimizationOptionsRequest options = request.Options ?? new OptimizationOptionsRequest();
+
                 // ============================================================
                 // TIER 1: CONTAINER OPTIMIZATION (Dynamic Programming)
                 // ============================================================
                 _logger.LogInformation("TIER 1: Starting container optimization...");
 
                 var containerOptimizer = new ContainerOptimizer();
-                var containerOptions = new ContainerOptimizer.OptimizerOptions
-                {
-                    MaxStatesPerLayer = request.Options?.MaxStatesPerLayer ?? 120000,
-                    MaxExecutionMilliseconds = request.Options?.MaxExecutionMilliseconds ?? 60000
-                };
-
                 var containerResult = containerOptimizer.Optimize(
                     request.Products ?? new List<Product>(),
                     request.Trucks ?? new List<Truck>(),
-                    containerOptions);
+                    options);
 
                 if (!containerResult.Success)
                 {
@@ -68,14 +65,13 @@ namespace LogiRoute.Controllers
                     return BadRequest(new { success = false, message = containerResult.Message, tier = "Container" });
                 }
 
-                _logger.LogInformation("TIER 1 ?: Container optimization completed in {Ms}ms", containerResult.ExecutionMilliseconds);
+                _logger.LogInformation("TIER 1 done: Container optimization completed in {Ms}ms", containerResult.ExecutionMilliseconds);
 
                 // ============================================================
                 // TIER 2: WAREHOUSE OPTIMIZATION (Dynamic Programming)
                 // ============================================================
                 _logger.LogInformation("TIER 2: Starting warehouse allocation with DP...");
 
-                // Load warehouse and company data from database
                 var allWarehouses = await _dataService.LoadAllWarehousesAsync(cancellationToken);
                 var companyAllocations = await _dataService.LoadCompanyAllocationsAsync(null, cancellationToken);
                 var inventory = await _dataService.LoadWarehouseInventoryAsync(null, cancellationToken);
@@ -93,7 +89,6 @@ namespace LogiRoute.Controllers
                     return BadRequest(new { success = false, message = "No selected warehouses provided", tier = "Warehouse" });
                 }
 
-                // Apply warehouse allocation optimization
                 var warehouseOptimizer = new WarehouseOptimizer();
                 var (warehouseSuccess, warehouseMessage, assignments, relocations, truckTargets, truckRelocations, warehouseAnalysis) =
                     warehouseOptimizer.Optimize(
@@ -102,7 +97,7 @@ namespace LogiRoute.Controllers
                         companyAllocations.Where(c => selectedWarehouseIds.Contains(c.WarehouseID)).ToList(),
                         inventory.Where(i => selectedWarehouseIds.Contains(i.WarehouseID)).ToList(),
                         allProducts,
-                        maxStatesPerLayer: containerOptions.MaxStatesPerLayer);
+                        maxStatesPerLayer: options.MaxStatesPerLayer);
 
                 if (!warehouseSuccess)
                 {
@@ -110,7 +105,7 @@ namespace LogiRoute.Controllers
                     return BadRequest(new { success = false, message = warehouseMessage, tier = "Warehouse" });
                 }
 
-                _logger.LogInformation("TIER 2 ?: Warehouse optimization completed in {Ms}ms with {RelocationCount} relocations",
+                _logger.LogInformation("TIER 2 done: Warehouse optimization completed in {Ms}ms with {RelocationCount} relocations",
                     warehouseAnalysis.ExecutionMilliseconds, relocations.Count);
 
                 // ============================================================
@@ -118,7 +113,6 @@ namespace LogiRoute.Controllers
                 // ============================================================
                 _logger.LogInformation("TIER 3: Starting travel optimization with Floyd-Warshall...");
 
-                // Update container result with warehouse targets and relocations
                 containerResult.Warehouses = selectedWarehouses;
                 foreach (var truck in containerResult.Trucks)
                 {
@@ -131,7 +125,6 @@ namespace LogiRoute.Controllers
 
                 containerResult.Relocations = relocations.Cast<Models.RelocationDetail>().ToList();
 
-                // Compute all-pairs shortest paths and optimize routes
                 var routeOptimizer = new AdvancedRouteOptimizer();
                 var (routeSuccess, routeMessage, routingAnalysis) = routeOptimizer.OptimizeRoutes(
                     containerResult,
@@ -145,42 +138,38 @@ namespace LogiRoute.Controllers
                     return BadRequest(new { success = false, message = routeMessage, tier = "Routing" });
                 }
 
-                _logger.LogInformation("TIER 3 ?: Travel optimization completed in {Ms}ms with {VertexCount} vertices",
+                _logger.LogInformation("TIER 3 done: Travel optimization completed in {Ms}ms with {VertexCount} vertices",
                     routingAnalysis.ExecutionMilliseconds, routingAnalysis.TotalVertices);
 
                 // ============================================================
                 // BUILD FINAL RESPONSE
                 // ============================================================
-
                 var response = new ShipmentOptimizationResponse
                 {
                     Success = true,
                     Message = "Shipment fully optimized through all 3 tiers",
                     ShipmentID = Guid.NewGuid().ToString("D"),
 
-                    // Tier 1 Results
                     ContainerOptimization = new TierResult
                     {
                         Success = containerResult.Success,
                         Status = containerResult.Status,
                         Message = containerResult.Message,
                         ExecutionMilliseconds = containerResult.ExecutionMilliseconds,
-                        ProcessedItems = containerResult.ProcessedProducts,
-                        GeneratedStates = containerResult.GeneratedTransitions
+                        ProcessedItems = containerResult.TotalProducts,
+                        GeneratedStates = 0
                     },
 
-                    // Tier 2 Results
                     WarehouseOptimization = new TierResult
                     {
                         Success = warehouseSuccess,
                         Status = warehouseAnalysis.Status,
                         Message = warehouseAnalysis.Message,
                         ExecutionMilliseconds = warehouseAnalysis.ExecutionMilliseconds,
-                        ProcessedItems = warehouseAnalysis.ProcessedProducts,
-                        GeneratedStates = warehouseAnalysis.GeneratedTransitions
+                        ProcessedItems = warehouseAnalysis.TotalIncomingProducts,
+                        GeneratedStates = 0
                     },
 
-                    // Tier 3 Results
                     TravelOptimization = new TierResult
                     {
                         Success = routeSuccess,
@@ -191,11 +180,9 @@ namespace LogiRoute.Controllers
                         GeneratedStates = routingAnalysis.TotalEdges
                     },
 
-                    // Allocations
                     ProductWarehouseAssignments = assignments,
                     Relocations = relocations,
 
-                    // Trucks with optimized routes
                     Trucks = containerResult.Trucks.Select(t => new OptimizedTruckInfo
                     {
                         TruckID = t.TruckID,
@@ -211,7 +198,6 @@ namespace LogiRoute.Controllers
                         RouteLegs = t.RouteLegs ?? new List<Models.RouteLeg>()
                     }).ToList(),
 
-                    // Statistics
                     TotalShipmentValue = containerResult.TotalValue,
                     TotalWeightUtilization = containerResult.WeightUtilizationPercent,
                     TotalVolumeUtilization = containerResult.VolumeUtilizationPercent,
@@ -221,7 +207,7 @@ namespace LogiRoute.Controllers
                     UnallocatedProductCount = warehouseAnalysis.UnallocatedCount
                 };
 
-                _logger.LogInformation("? Shipment optimization complete! ShipmentID: {ShipmentID}, " +
+                _logger.LogInformation("Shipment optimization complete! ShipmentID: {ShipmentID}, " +
                     "Value: {Value:C}, Distance: {Distance:F2}km, Cost: {Cost:C}",
                     response.ShipmentID, response.TotalShipmentValue, response.TotalDistanceKM, response.TotalRouteCost);
 
@@ -249,13 +235,7 @@ namespace LogiRoute.Controllers
         public List<Product>? Products { get; set; }
         public List<Truck>? Trucks { get; set; }
         public List<int>? WarehouseIDs { get; set; }
-        public OptimizationOptions? Options { get; set; }
-    }
-
-    public class OptimizationOptions
-    {
-        public long MaxStatesPerLayer { get; set; } = 120000;
-        public long MaxExecutionMilliseconds { get; set; } = 60000;
+        public OptimizationOptionsRequest? Options { get; set; }   // shared model from LogiRoute.Models
     }
 
     public class ShipmentOptimizationResponse
@@ -264,19 +244,15 @@ namespace LogiRoute.Controllers
         public string Message { get; set; } = string.Empty;
         public string ShipmentID { get; set; } = string.Empty;
 
-        // Tier-by-tier results
         public TierResult? ContainerOptimization { get; set; }
         public TierResult? WarehouseOptimization { get; set; }
         public TierResult? TravelOptimization { get; set; }
 
-        // Final allocations
         public List<Models.ProductWarehouseAssignment> ProductWarehouseAssignments { get; set; } = new();
         public List<Models.RelocationDetail> Relocations { get; set; } = new();
 
-        // Optimized truck routes
         public List<OptimizedTruckInfo> Trucks { get; set; } = new();
 
-        // Summary statistics
         public decimal TotalShipmentValue { get; set; }
         public decimal TotalWeightUtilization { get; set; }
         public decimal TotalVolumeUtilization { get; set; }

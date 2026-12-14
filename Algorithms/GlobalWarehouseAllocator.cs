@@ -1,5 +1,6 @@
 ﻿using LogiRoute.Models;
 using System.Diagnostics;
+using System.Globalization;
 
 namespace LogiRoute.Algorithms
 {
@@ -621,7 +622,6 @@ namespace LogiRoute.Algorithms
                 Status = status,
                 Message = msg,
                 ExecutionMilliseconds = stopwatch.ElapsedMilliseconds,
-                ProcessedProducts = incomingList.Count,
                 TotalIncomingProducts = incomingList.Count,
                 TotalWarehouses = reportedWarehouses.Count,
                 TotalCompanies = incomingList.Select(x => x.CompanyID).Distinct().Count(),
@@ -629,22 +629,13 @@ namespace LogiRoute.Algorithms
                 UnallocatedCount = skippedIds.Count,
                 UnallocatedProductReasons = skippedReasons,
                 RelocationCount = relocations.Count,
-                GeneratedTransitions = winningPlan.GeneratedTransitions,
-                MaxStatesInLayer = winningPlan.MaxStatesInLayer,
-                FinalStateCount = winningPlan.FinalStateCount,
                 WeightUtilizationPercent = weightUtil,
                 VolumeUtilizationPercent = volumeUtil,
                 BalancedUtilizationPercent = balancedUtil,
-                ProblemClassification = "Sparse multi-dimensional DP + cost-optimal branch-and-bound relocation",
-                GrowthCategory = "State-dependent; beam-bounded when pruning is needed",
-                GrowthFormula = $"{winningPlan.GeneratedTransitions:N0} generated DP transitions; peak layer {winningPlan.MaxStatesInLayer:N0} states; {relocations.Count} relocation(s).",
-                GrowthRate = "O(P × S_max × W) for DP + bounded branch-and-bound over relocatable warehouse inventory.",
-                TimeComplexity = "O(P × S_max × W + B_reloc)",
-                SpaceComplexity = "O(S_max × (W + C + P))",
-                Log10PossibleAssignments = 0,
-                ApproximatePossibleAssignments = "Not enumerated; DP state and transition counts are reported.",
                 WarehouseCapacities = warehouseCapacities
             };
+
+            SetComplexityInfo(analysis, incomingList.Count, warehouses);
 
             return (
                 true,
@@ -657,6 +648,72 @@ namespace LogiRoute.Algorithms
                 truckRelocations,
                 analysis
             );
+        }
+
+        // =========================================================================
+        // COMPLEXITY INFO (4 outputs only)
+        // =========================================================================
+
+        private static double Log10Add(double a, double b)   // log10(10^a + 10^b)
+        {
+            if (double.IsNegativeInfinity(a)) return b;
+            if (double.IsNegativeInfinity(b)) return a;
+            double hi = Math.Max(a, b), lo = Math.Min(a, b);
+            return hi + Math.Log10(1 + Math.Pow(10, lo - hi));
+        }
+
+        private static string FormatLog10(double log10)
+        {
+            if (double.IsNegativeInfinity(log10)) return "0";
+
+            if (log10 < 6)
+                return Math.Round(Math.Pow(10, log10)).ToString("N0", CultureInfo.InvariantCulture);
+
+            int e = (int)Math.Floor(log10);
+            double m = Math.Pow(10, log10 - e);
+            return $"≈ {m.ToString("F2", CultureInfo.InvariantCulture)} × 10^{e}";
+        }
+
+        // internal so the older WarehouseOptimizer can reuse it
+        internal static void SetComplexityInfo(
+            WarehouseOptimizationResult analysis,
+            int incomingCount,
+            List<Warehouse> warehouses)
+        {
+            int p = incomingCount;
+            int w = warehouses.Count;
+
+            // Capacity state space: Π (MaxWeight+1)(MaxVolume+1) over selected warehouses
+            double log10Cap = warehouses.Sum(x => Math.Log10(x.MaxWeight + 1.0) + Math.Log10(x.MaxVolume + 1.0));
+            double log10W = w > 0 ? Math.Log10(w) : 0;
+
+            // f(P,W) = Σ |S_(i-1)| × W,  |S_i| <= min(capacity space, W^i)
+            double log10Transitions = double.NegativeInfinity;
+            for (int i = 1; i <= p; i++)
+            {
+                double log10Prev = Math.Min(log10Cap, (i - 1) * log10W);
+                log10Transitions = Log10Add(log10Transitions, log10Prev + log10W);
+            }
+
+            analysis.GrowthFormula =
+                "f(P,W) = Σ_(i=1..P) |S_(i-1)| × W\n" +
+                "|S_i| ≤ min( Π_w (MaxWeight_w+1)(MaxVolume_w+1) , W^i )";
+
+            analysis.GrowthCalculation =
+                $"P = {p} incoming products, W = {w} warehouses\n" +
+                $"Total assignments = W^P = {w}^{p} = {FormatLog10(p * log10W)}\n" +
+                $"Capacity state space = 10^{log10Cap.ToString("F2", CultureInfo.InvariantCulture)}\n" +
+                $"f(P,W) = Σ ... = {FormatLog10(log10Transitions)} transitions (worst case)\n" +
+                $"Relocation search: branch-and-bound capped at {MaxRelocationSearchNodes:N0} nodes";
+
+            analysis.AlgorithmUsed =
+                "Layered Dynamic Programming over incoming products (sparse warehouse + company-quota states), " +
+                "then minimum-cost relocation of existing stock using greedy + branch-and-bound";
+
+            analysis.ComplexityClass =
+                "NP-hard (strongly NP-hard). Assignment with capacity and company quotas generalizes " +
+                "Multiple Knapsack / Bin Packing. The DP is pseudo-polynomial only for a fixed number of " +
+                "warehouses; relocation search is exponential in the worst case.";
         }
 
         private static (

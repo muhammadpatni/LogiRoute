@@ -17,23 +17,19 @@ namespace LogiRoute.Models
 
         public long ExecutionMilliseconds { get; set; }
 
-        public int ProcessedProducts { get; set; }
         public int TotalProducts { get; set; }
-
         public int TotalTrucks { get; set; }
-        public long GeneratedTransitions { get; set; }
-        public int MaxStatesInLayer { get; set; }
-        public int FinalStateCount { get; set; }
 
         public List<TruckResult> Trucks { get; set; } = new();
         public List<int> UnassignedOptionalProductIds { get; set; } = new();
 
+        // Complexity analysis (4 outputs)
         public string GrowthFormula { get; set; } = string.Empty;
-        public string GrowthRate { get; set; } = string.Empty;
+        public string GrowthCalculation { get; set; } = string.Empty;
+        public string AlgorithmUsed { get; set; } = string.Empty;
+        public string ComplexityClass { get; set; } = string.Empty;
+
         public string ProblemClassification { get; set; } = "Sparse capacity-state dynamic programming";
-        public string GrowthCategory { get; set; } = "State-dependent";
-        public double Log10PossibleAssignments { get; set; }
-        public string ApproximatePossibleAssignments { get; set; } = string.Empty;
 
         public List<Warehouse> Warehouses { get; set; } = new();
 

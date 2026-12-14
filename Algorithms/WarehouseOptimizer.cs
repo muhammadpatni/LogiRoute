@@ -1,5 +1,4 @@
 using LogiRoute.Models;
-using LogiRoute.Models;
 using System.Diagnostics;
 
 namespace LogiRoute.Algorithms
@@ -146,10 +145,6 @@ namespace LogiRoute.Algorithms
                 [CreateStateKey(initialState)] = initialState
             };
 
-            int maxStatesInLayer = 1;
-            long generatedStates = 0;
-            int processedProducts = 0;
-
             // Collect all products from all containers in order
             var allContainerProducts = new List<(int TruckID, AllocatedProductResult Product)>();
             foreach (var truck in containerResult.Trucks)
@@ -237,8 +232,6 @@ namespace LogiRoute.Algorithms
                             nextDP[newKey] = newState;
                             allocated = true;
                         }
-
-                        generatedStates++;
                     }
 
                     // If not allocated, skip this product (mark for relocation)
@@ -253,12 +246,10 @@ namespace LogiRoute.Algorithms
                 }
 
                 // Check state limit
-                maxStatesInLayer = Math.Max(maxStatesInLayer, nextDP.Count);
                 if (nextDP.Count > maxStatesPerLayer)
                     return Fail("StateLimitReached", "DP state limit exceeded for warehouse allocation.");
 
                 currentDP = nextDP;
-                processedProducts++;
             }
 
             // ============================================================
@@ -361,11 +352,11 @@ namespace LogiRoute.Algorithms
                     ? "All products allocated to warehouses."
                     : $"{unallocatedProducts.Count} products require relocation.",
                 ExecutionMilliseconds = stopwatch.ElapsedMilliseconds,
-                ProcessedProducts = processedProducts,
-                GeneratedTransitions = generatedStates,
-                MaxStatesInLayer = maxStatesInLayer,
+                TotalIncomingProducts = allContainerProducts.Count,
                 UnallocatedCount = unallocatedProducts.Count
             };
+
+            GlobalWarehouseAllocator.SetComplexityInfo(analysis, allContainerProducts.Count, selectedWarehouses);
 
             var assignments = bestState.ProductAllocations
                 .Select(x => new ProductWarehouseAssignment

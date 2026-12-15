@@ -345,15 +345,14 @@ namespace LogiRoute.Controllers
         [HttpPost("Commit")]
         [HttpPost("RouteAndCommit")]
         public async Task<ActionResult<OptimizationResult>> CommitAndRoute(
-            [FromBody] OptimizationResult? request,
-            CancellationToken cancellationToken)
+            [FromBody] OptimizationResult? request)
         {
             if (request == null || !request.Success || request.WarehouseAnalysis?.Success != true || request.RoutingAnalysis?.Success != true)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "A successful, routed warehouse result is required before commit." });
 
             try
             {
-                ShipmentCommitResult commit = await _commitService.CommitToDatabaseAsync(request, cancellationToken);
+                ShipmentCommitResult commit = await _commitService.CommitToDatabaseAsync(request);
                 request.IsCommitted = true;
                 request.Success = true;
                 request.Status = "Committed";

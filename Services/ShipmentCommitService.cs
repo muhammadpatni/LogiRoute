@@ -11,8 +11,7 @@ namespace LogiRoute.Services
     public class ShipmentCommitService
     {
         public async Task<ShipmentCommitResult> CommitToDatabaseAsync(
-            OptimizationResult request,
-            CancellationToken cancellationToken)
+            OptimizationResult request)
         {
             if (!Guid.TryParse(request.ShipmentID, out Guid shipmentId))
                 throw new ArgumentException("A valid ShipmentID is required for an idempotent commit.", nameof(request));

@@ -18,9 +18,6 @@ namespace LogiRoute.Models
 
         public double TotalRouteDistanceKm { get; set; }
         public double TotalRelocationDistanceKm { get; set; }
-        public decimal EstimatedTotalCost { get; set; }
-        public decimal CostPerKm { get; set; } = 150m;
-
         public string ProblemClassification { get; set; } = "Polynomial (All-Pairs Shortest Path)";
         public string GrowthCategory { get; set; } = "Cubic Polynomial";
         public string GrowthFormula { get; set; } = string.Empty;

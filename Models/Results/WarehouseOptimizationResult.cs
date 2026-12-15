@@ -9,7 +9,6 @@ namespace LogiRoute.Models
 
         public long ExecutionMilliseconds { get; set; }
 
-        public int ProcessedProducts { get; set; }
         public int TotalIncomingProducts { get; set; }
         public int TotalWarehouses { get; set; }
         public int TotalCompanies { get; set; }
@@ -18,9 +17,6 @@ namespace LogiRoute.Models
         public Dictionary<int, string> UnallocatedProductReasons { get; set; } = new();
         public int RelocationCount { get; set; }
 
-        public long GeneratedTransitions { get; set; }
-        public int MaxStatesInLayer { get; set; }
-        public int FinalStateCount { get; set; }
         public string GrowthCalculation { get; set; } = string.Empty;
         public string AlgorithmUsed { get; set; } = string.Empty;
         public string ComplexityClass { get; set; } = string.Empty;
@@ -29,14 +25,7 @@ namespace LogiRoute.Models
         public decimal VolumeUtilizationPercent { get; set; }
         public decimal BalancedUtilizationPercent { get; set; }
 
-        public string ProblemClassification { get; set; } = "Sparse multi-dimensional dynamic programming";
-        public string GrowthCategory { get; set; } = "State-dependent";
         public string GrowthFormula { get; set; } = string.Empty;
-        public string GrowthRate { get; set; } = string.Empty;
-        public string TimeComplexity { get; set; } = string.Empty;
-        public string SpaceComplexity { get; set; } = string.Empty;
-        public double Log10PossibleAssignments { get; set; }
-        public string ApproximatePossibleAssignments { get; set; } = string.Empty;
 
         public List<WarehouseCapacityBreakdown> WarehouseCapacities { get; set; } = new();
     }

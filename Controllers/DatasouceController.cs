@@ -25,7 +25,7 @@ namespace LogiRoute.Controllers
         }
 
         [HttpPost]
-        public async Task<IActionResult> GetData([FromBody] GetDataRequest? request, CancellationToken cancellationToken)
+        public async Task<IActionResult> GetData([FromBody] GetDataRequest? request)
         {
             if (request == null)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "A data request is required." });
@@ -34,7 +34,7 @@ namespace LogiRoute.Controllers
 
             try
             {
-                var result = await _dataService.GetTableRowsAsync(request.tablename, request.Whereclause, cancellationToken);
+                var result = await _dataService.GetTableRowsAsync(request.tablename, request.Whereclause);
                 return Ok(result);
             }
             catch (ArgumentException ex)
@@ -66,7 +66,7 @@ namespace LogiRoute.Controllers
         {
             if (request == null)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "Request body is required." });
-            if (request.Products == null || request.Products.Count == 0 || request.Trucks == null || request.Trucks.Count == 0 ||request.Warehouses == null || request.Warehouses.Count == 0)
+            if (request.Products == null || request.Products.Count == 0 || request.Trucks == null || request.Trucks.Count == 0 || request.Warehouses == null || request.Warehouses.Count == 0)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "At least one product and one truck and one warehouse are required." });
             if (request.Products.Any(product => product == null) || request.Trucks.Any(truck => truck == null) || request.Warehouses.Any(warehouse => warehouse == null))
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "Products, trucks and warehouses cannot contain null entries." });
@@ -98,8 +98,7 @@ namespace LogiRoute.Controllers
         // ==========================================
         [HttpPost("Warehouse")]
         public async Task<ActionResult<OptimizationResult>> OptimizeWarehouse(
-            [FromBody] OptimizationResult? request,
-            CancellationToken cancellationToken)
+            [FromBody] OptimizationResult? request)
         {
             if (request == null || !request.Success)
                 return BadRequest(new { Success = false, Status = "InvalidInput", Message = "A successful container optimization result is required." });
@@ -122,12 +121,12 @@ namespace LogiRoute.Controllers
             var selectedWarehouseIDs = request.Warehouses.Select(warehouse => warehouse.WarehouseID).ToHashSet();
             try
             {
-                Task<List<Truck>> containerMasterTask = _dataService.LoadAllTrucksAsync(cancellationToken);
-                Task<List<Product>> productsTask = _dataService.LoadAllProductsAsync(cancellationToken);
-                Task<List<WarehouseInventory>> inventoryTask = _dataService.LoadWarehouseInventoryAsync(null, cancellationToken);
-                Task<List<WarehouseCompanyAllocation>> allocationsTask = _dataService.LoadCompanyAllocationsAsync(null, cancellationToken);
-                Task<List<Warehouse>> warehousesTask = _dataService.LoadAllWarehousesAsync(cancellationToken);
-                Task<List<RoadEdge>> roadsTask = _dataService.LoadRoadEdgesAsync(cancellationToken);
+                Task<List<Truck>> containerMasterTask = _dataService.LoadAllTrucksAsync();
+                Task<List<Product>> productsTask = _dataService.LoadAllProductsAsync();
+                Task<List<WarehouseInventory>> inventoryTask = _dataService.LoadWarehouseInventoryAsync(null);
+                Task<List<WarehouseCompanyAllocation>> allocationsTask = _dataService.LoadCompanyAllocationsAsync(null);
+                Task<List<Warehouse>> warehousesTask = _dataService.LoadAllWarehousesAsync();
+                Task<List<RoadEdge>> roadsTask = _dataService.LoadRoadEdgesAsync();
                 await Task.WhenAll(containerMasterTask, productsTask, inventoryTask, allocationsTask, warehousesTask, roadsTask);
 
                 var containerMaster = await containerMasterTask;

@@ -72,11 +72,11 @@ namespace LogiRoute.Controllers
                 // ============================================================
                 _logger.LogInformation("TIER 2: Starting warehouse allocation with DP...");
 
-                var allWarehouses = await _dataService.LoadAllWarehousesAsync(cancellationToken);
-                var companyAllocations = await _dataService.LoadCompanyAllocationsAsync(null, cancellationToken);
-                var inventory = await _dataService.LoadWarehouseInventoryAsync(null, cancellationToken);
-                var allProducts = await _dataService.LoadAllProductsAsync(cancellationToken);
-                var roadEdges = await _dataService.LoadRoadEdgesAsync(cancellationToken);
+                var allWarehouses = await _dataService.LoadAllWarehousesAsync();
+                var companyAllocations = await _dataService.LoadCompanyAllocationsAsync(null);
+                var inventory = await _dataService.LoadWarehouseInventoryAsync(null);
+                var allProducts = await _dataService.LoadAllProductsAsync();
+                var roadEdges = await _dataService.LoadRoadEdgesAsync();
 
                 var selectedWarehouseIds = request.WarehouseIDs?.ToHashSet() ?? new HashSet<int>();
                 var selectedWarehouses = allWarehouses

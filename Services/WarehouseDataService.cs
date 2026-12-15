@@ -8,10 +8,9 @@ namespace LogiRoute.Services
     {
         public async Task<List<Dictionary<string, object?>>> GetTableRowsAsync(
             string tableName,
-            string? whereClause,
-            CancellationToken cancellationToken)
+            string? whereClause)
         {
-            DataTable dt = await DbManagement.GetDataAsync(tableName, whereClause, cancellationToken);
+            DataTable dt = await DbManagement.GetDataAsync(tableName, whereClause);
 
             return dt.AsEnumerable()
                 .Select(row => dt.Columns.Cast<DataColumn>()
@@ -22,9 +21,9 @@ namespace LogiRoute.Services
                 .ToList();
         }
 
-        public async Task<List<Truck>> LoadAllTrucksAsync(CancellationToken cancellationToken)
+        public async Task<List<Truck>> LoadAllTrucksAsync()
         {
-            DataTable containerTable = await DbManagement.GetDataAsync("Containers", cancellationToken: cancellationToken);
+            DataTable containerTable = await DbManagement.GetDataAsync("Containers");
             return containerTable.AsEnumerable()
                 .Select(row => new Truck
                 {
@@ -36,9 +35,9 @@ namespace LogiRoute.Services
                 .ToList();
         }
 
-        public async Task<List<Product>> LoadAllProductsAsync(CancellationToken cancellationToken)
+        public async Task<List<Product>> LoadAllProductsAsync()
         {
-            DataTable productTable = await DbManagement.GetDataAsync("Products", cancellationToken: cancellationToken);
+            DataTable productTable = await DbManagement.GetDataAsync("Products");
 
             return productTable.AsEnumerable()
                 .Select(row => new Product
@@ -54,9 +53,9 @@ namespace LogiRoute.Services
                 .ToList();
         }
 
-        public async Task<List<Warehouse>> LoadAllWarehousesAsync(CancellationToken cancellationToken)
+        public async Task<List<Warehouse>> LoadAllWarehousesAsync()
         {
-            DataTable whTable = await DbManagement.GetDataAsync("Warehouses", cancellationToken: cancellationToken);
+            DataTable whTable = await DbManagement.GetDataAsync("Warehouses");
 
             return whTable.AsEnumerable()
                 .Select(row => new Warehouse
@@ -70,10 +69,10 @@ namespace LogiRoute.Services
         }
 
         public async Task<List<WarehouseInventory>> LoadWarehouseInventoryAsync(
-            HashSet<int>? selectedWarehouseIDs,
-            CancellationToken cancellationToken)
+            HashSet<int>? selectedWarehouseIDs
+            )
         {
-            DataTable inventoryTable = await DbManagement.GetDataAsync("WarehouseProducts", cancellationToken: cancellationToken);
+            DataTable inventoryTable = await DbManagement.GetDataAsync("WarehouseProducts");
 
             return inventoryTable.AsEnumerable()
                 .Select(row => new WarehouseInventory
@@ -88,10 +87,10 @@ namespace LogiRoute.Services
         }
 
         public async Task<List<WarehouseCompanyAllocation>> LoadCompanyAllocationsAsync(
-            HashSet<int>? selectedWarehouseIDs,
-            CancellationToken cancellationToken)
+            HashSet<int>? selectedWarehouseIDs
+           )
         {
-            DataTable allocationTable = await DbManagement.GetDataAsync("WarehouseCompanyAllocation", cancellationToken: cancellationToken);
+            DataTable allocationTable = await DbManagement.GetDataAsync("WarehouseCompanyAllocation");
 
             return allocationTable.AsEnumerable()
                 .Select(row => new WarehouseCompanyAllocation
@@ -105,9 +104,9 @@ namespace LogiRoute.Services
                 .ToList();
         }
 
-        public async Task<List<RoadEdge>> LoadRoadEdgesAsync(CancellationToken cancellationToken)
+        public async Task<List<RoadEdge>> LoadRoadEdgesAsync()
         {
-            DataTable roadsTable = await DbManagement.GetDataAsync("WarehouseRoads", cancellationToken: cancellationToken);
+            DataTable roadsTable = await DbManagement.GetDataAsync("WarehouseRoads");
 
             return roadsTable.AsEnumerable()
                 .Select(row => new RoadEdge

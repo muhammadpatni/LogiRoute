@@ -5,7 +5,7 @@ namespace LogiRoute.Algorithms
 {
     public class FloydWarshallRouter
     {
-        private const decimal DefaultCostPerKm = 150m;
+        //private const decimal DefaultCostPerKm = 150m;
 
         public RoutingAnalysisResult ComputeRoutes(
             OptimizationResult result,
@@ -263,7 +263,6 @@ namespace LogiRoute.Algorithms
                             ToWarehouseID = toId,
                             ToWarehouseName = NameOf(toId),
                             DistanceKM = Math.Round(legDist, 2),
-                            LegCost = Math.Round((decimal)legDist * DefaultCostPerKm, 2),
                             PathWarehouseIDs = path,
                             ActionType = compactTargets[i + 1].Action
                         });
@@ -272,7 +271,6 @@ namespace LogiRoute.Algorithms
 
                 truck.ShortestRouteWarehouseIDs = fullPath;
                 truck.ShortestRouteDistance = Math.Round(totalDist, 2);
-                truck.EstimatedRouteCost = Math.Round((decimal)totalDist * DefaultCostPerKm, 2);
                 truck.RouteLegs = legs;
             }
 
@@ -302,9 +300,7 @@ namespace LogiRoute.Algorithms
                 ShortestPairsCount = graph.AllPairDistances.Count,
                 ActiveTruckRoutesCount = (result.Trucks ?? new List<TruckResult>()).Count(t => t.ShortestRouteWarehouseIDs.Count > 0),
                 TotalRouteDistanceKm = totalRouteDist,
-                TotalRelocationDistanceKm = totalRelocDist,
-                CostPerKm = DefaultCostPerKm,
-                EstimatedTotalCost = Math.Round((decimal)totalRouteDist * DefaultCostPerKm, 2),
+                TotalRelocationDistanceKm = totalRelocDist,         
                 ProblemClassification = "Polynomial (All-Pairs Shortest Path)",
                 GrowthCategory = "Cubic Polynomial",
                 GrowthFormula = $"{totalOps:N0} finite Floyd-Warshall relaxation candidates",

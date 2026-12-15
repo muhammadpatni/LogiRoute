@@ -23,13 +23,13 @@ namespace LogiRoute.Services
 
             var stopwatch = Stopwatch.StartNew();
             bool alreadyCommitted = await DbManagement.ExecuteInTransactionAsync(
-                async (connection, transaction, token) =>
+                async (connection, transaction) =>
                 {
                     object? lockResult = await DbManagement.ExecuteScalarAsync(
                         connection,
                         transaction,
                         "EXEC @Result = sys.sp_getapplock @Resource = @Resource, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 10000; SELECT @Result;",
-                        token,
+                        
                         new SqlParameter("@Result", SqlDbType.Int) { Direction = ParameterDirection.Output },
                         new SqlParameter("@Resource", SqlDbType.NVarChar, 255) { Value = "LogiRouteCommitSchema" });
                     if (Convert.ToInt32(lockResult) < 0)
@@ -45,14 +45,13 @@ namespace LogiRoute.Services
                                   [ShipmentID] uniqueidentifier NOT NULL CONSTRAINT [PK_LogiRouteCommit] PRIMARY KEY,
                                   [CommittedAtUtc] datetime2(7) NOT NULL CONSTRAINT [DF_LogiRouteCommit_CommittedAtUtc] DEFAULT SYSUTCDATETIME()
                               );
-                          END",
-                        token);
+                          END");
 
                     object? priorCommit = await DbManagement.ExecuteScalarAsync(
                         connection,
                         transaction,
                         "SELECT 1 FROM [dbo].[LogiRouteCommit] WHERE [ShipmentID] = @ShipmentID",
-                        token,
+                        
                         new SqlParameter("@ShipmentID", SqlDbType.UniqueIdentifier) { Value = shipmentId });
                     if (priorCommit != null && priorCommit != DBNull.Value)
                         return true;
@@ -69,7 +68,6 @@ namespace LogiRoute.Services
                               SET Quantity = Quantity - @Qty
                               WHERE WarehouseID = @SourceWarehouseID AND ProductID = @ProductID
                                 AND CompanyID = @CompanyID AND Quantity > @Qty",
-                            token,
                             new SqlParameter("@Qty", SqlDbType.Int) { Value = relocation.Quantity },
                             new SqlParameter("@SourceWarehouseID", SqlDbType.Int) { Value = relocation.SourceWarehouseID },
                             new SqlParameter("@ProductID", SqlDbType.Int) { Value = relocation.ProductID },
@@ -83,7 +81,6 @@ namespace LogiRoute.Services
                                 @"DELETE FROM [WarehouseProducts]
                                   WHERE WarehouseID = @SourceWarehouseID AND ProductID = @ProductID
                                     AND CompanyID = @CompanyID AND Quantity = @Qty",
-                                token,
                                 new SqlParameter("@Qty", SqlDbType.Int) { Value = relocation.Quantity },
                                 new SqlParameter("@SourceWarehouseID", SqlDbType.Int) { Value = relocation.SourceWarehouseID },
                                 new SqlParameter("@ProductID", SqlDbType.Int) { Value = relocation.ProductID },
@@ -102,7 +99,6 @@ namespace LogiRoute.Services
                             @"UPDATE [WarehouseProducts]
                               SET Quantity = Quantity + @Qty
                               WHERE WarehouseID = @DestinationWarehouseID AND ProductID = @ProductID AND CompanyID = @CompanyID",
-                            token,
                             new SqlParameter("@Qty", SqlDbType.Int) { Value = relocation.Quantity },
                             new SqlParameter("@DestinationWarehouseID", SqlDbType.Int) { Value = relocation.DestinationWarehouseID },
                             new SqlParameter("@ProductID", SqlDbType.Int) { Value = relocation.ProductID },
@@ -117,8 +113,7 @@ namespace LogiRoute.Services
                                 transaction,
                                 @"INSERT INTO [WarehouseProducts] (WarehouseID, ProductID, CompanyID, Quantity)
                                   VALUES (@DestinationWarehouseID, @ProductID, @CompanyID, @Qty)",
-                                token,
-                                new SqlParameter("@DestinationWarehouseID", SqlDbType.Int) { Value = relocation.DestinationWarehouseID },
+                              new SqlParameter("@DestinationWarehouseID", SqlDbType.Int) { Value = relocation.DestinationWarehouseID },
                                 new SqlParameter("@ProductID", SqlDbType.Int) { Value = relocation.ProductID },
                                 new SqlParameter("@CompanyID", SqlDbType.Int) { Value = relocation.CompanyID },
                                 new SqlParameter("@Qty", SqlDbType.Int) { Value = relocation.Quantity });
@@ -133,8 +128,7 @@ namespace LogiRoute.Services
                             @"UPDATE [WarehouseProducts]
                               SET Quantity = Quantity + 1
                               WHERE WarehouseID = @WarehouseID AND ProductID = @ProductID AND CompanyID = @CompanyID",
-                            token,
-                            new SqlParameter("@WarehouseID", SqlDbType.Int) { Value = allocation.WarehouseID },
+                                                      new SqlParameter("@WarehouseID", SqlDbType.Int) { Value = allocation.WarehouseID },
                             new SqlParameter("@ProductID", SqlDbType.Int) { Value = allocation.ProductID },
                             new SqlParameter("@CompanyID", SqlDbType.Int) { Value = allocation.CompanyID });
                         if (destinationRows > 1)
@@ -147,7 +141,6 @@ namespace LogiRoute.Services
                                 transaction,
                                 @"INSERT INTO [WarehouseProducts] (WarehouseID, ProductID, CompanyID, Quantity)
                                   VALUES (@WarehouseID, @ProductID, @CompanyID, 1)",
-                                token,
                                 new SqlParameter("@WarehouseID", SqlDbType.Int) { Value = allocation.WarehouseID },
                                 new SqlParameter("@ProductID", SqlDbType.Int) { Value = allocation.ProductID },
                                 new SqlParameter("@CompanyID", SqlDbType.Int) { Value = allocation.CompanyID });
@@ -158,11 +151,10 @@ namespace LogiRoute.Services
                         connection,
                         transaction,
                         "INSERT INTO [dbo].[LogiRouteCommit] ([ShipmentID]) VALUES (@ShipmentID)",
-                        token,
                         new SqlParameter("@ShipmentID", SqlDbType.UniqueIdentifier) { Value = shipmentId });
                     return false;
-                },
-                cancellationToken);
+                }
+                );
 
             stopwatch.Stop();
             return new ShipmentCommitResult(stopwatch.ElapsedMilliseconds, alreadyCommitted);
